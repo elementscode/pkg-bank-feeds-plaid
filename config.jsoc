@@ -12,6 +12,10 @@
   resolve: {
     imports: {
       "#config": "./config.jsoc",
+      "#crypto": {
+        browser: "./src/empty.browser.ts",
+        default: "crypto",
+      },
     },
     exports: {
       ".": "./src/index.ts",

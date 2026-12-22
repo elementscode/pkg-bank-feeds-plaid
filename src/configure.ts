@@ -10,7 +10,12 @@ export interface BankFeedsPlaidOptions {
 
   /** The Plaid secret for the environment. It is never logged. */
   secret: string;
-  environment: PlaidEnvironment;
+
+  /**
+   * "sandbox" or "production". It is typed as a string because a value from
+   * config.jsoc is a string. `configure` throws on any other value.
+   */
+  environment: string;
 
   /** The path the app mounts `router` at. Links in the pages start with it. */
   path?: string;
@@ -80,17 +85,19 @@ let options: ResolvedOptions = DEFAULTS;
 let hooks: BankFeedsPlaidHooks = {};
 
 /**
- * Sets the options and hooks. Call it in the app's index.ts before
- * `app.start(config)`.
+ * Sets the options and hooks. Call it in the app's setup/packages.ts, which the web
+ * server, the job worker and tests all run.
  *
  * @server
  */
 export function configure(opts?: BankFeedsPlaidOptions, fns?: BankFeedsPlaidHooks): void {
-  const merged: ResolvedOptions = { ...DEFAULTS, ...opts };
+  const environment = opts?.environment ?? DEFAULTS.environment;
 
-  if (merged.environment !== "sandbox" && merged.environment !== "production") {
-    throw new Error("@elements/bank-feeds-plaid: environment is \"sandbox\" or \"production\".");
+  if (environment !== "sandbox" && environment !== "production") {
+    throw new Error(`@elements/bank-feeds-plaid: the environment option is "sandbox" or "production", not "${environment}".`);
   }
+
+  const merged: ResolvedOptions = { ...DEFAULTS, ...opts, environment };
 
   if (merged.webhookUrl === "" && merged.appUrl !== "") {
     merged.webhookUrl = `${merged.appUrl.replace(/\/$/, "")}${merged.path}/webhook`;

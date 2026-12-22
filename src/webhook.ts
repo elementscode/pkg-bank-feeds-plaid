@@ -1,5 +1,5 @@
 import { Request, Response } from "@elements/app";
-import { createHash, createPublicKey, timingSafeEqual, verify } from "crypto";
+import { createHash, createPublicKey, timingSafeEqual, verify } from "#crypto";
 import { SyncItemJob } from "./jobs/sync-item";
 import { PlaidWebhookKey, webhookVerificationKeyGet } from "./plaid";
 import { findItemId } from "./services";

@@ -115,6 +115,9 @@ returned address, which finishes the link.
 
 ## The app's config.jsoc and index.ts
 
+The `configure` call goes in the app's `setup/packages.ts`, which every process runs: the web server, the job
+worker and tests. The routes go in `index.ts`.
+
 ```jsoc
 bankFeedsPlaid: {
   clientId: env!("PLAID_CLIENT_ID"),

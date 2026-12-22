@@ -1,6 +1,6 @@
 import { Request, test, equal, throws, db } from "@elements/app";
 import { listAccounts, listPossibleDuplicates, listTransactions, recordTransactions } from "@elements/bank-feeds";
-import { createHash, generateKeyPairSync, sign } from "crypto";
+import { createHash, generateKeyPairSync, sign } from "#crypto";
 import { configure } from "./configure";
 import { SyncItemJob } from "./jobs/sync-item";
 import { BankFeedsPlaidAction } from "./models";
