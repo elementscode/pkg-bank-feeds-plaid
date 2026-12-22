@@ -8,7 +8,9 @@
         "uri": "local://@elements/app"
       },
       {
-        "spec": "@elements/bank-feeds@local",
+        "kind": "peerDependency",
+        "packageLocal": true,
+        "spec": "@elements/bank-feeds@>=0.1.0",
         "uri": "local://@elements/bank-feeds"
       },
       {
