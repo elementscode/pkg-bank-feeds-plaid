@@ -1,3 +1,4 @@
+import { ForbiddenError } from "@elements/app";
 import { PlaidEnvironment } from "./models";
 
 /**
@@ -115,7 +116,7 @@ export function plaidHooks(): BankFeedsPlaidHooks {
  */
 export function authorize(): void {
   if (!hooks.authorize) {
-    throw new Error("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
+    throw new ForbiddenError("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
   }
 
   hooks.authorize();
