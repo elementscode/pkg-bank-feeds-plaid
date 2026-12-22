@@ -32,6 +32,15 @@ const ACCOUNTS = {
       subtype: "credit card",
       balances: { current: 410, iso_currency_code: "USD" },
     },
+    {
+      account_id: "acc-loan",
+      name: "Plaid Mortgage",
+      official_name: null,
+      mask: "8888",
+      type: "loan",
+      subtype: "mortgage",
+      balances: { current: 56302.06, iso_currency_code: "USD" },
+    },
   ],
   item: { item_id: "item-test-1", institution_id: "ins_test", institution_name: "Test Bank" },
   request_id: "r2",
@@ -354,6 +363,20 @@ test("bank feeds plaid", () => {
     equal(result.duplicates, 1);
     equal(listTransactions({ accountId: checking.id }).length, 1);
     equal(listPossibleDuplicates(checking.id).map((each) => each.source), ["plaid"]);
+  });
+
+  test("a loan account at the same login is not stored, and neither are its transactions", () => {
+    plaid([
+      page({
+        added: [transaction("t1", 10), transaction("t2", 900, { account_id: "acc-loan" })],
+        next_cursor: "c1",
+      }),
+    ]);
+
+    linkItem("public-sandbox-test");
+
+    equal(listAccounts().map((account) => account.vendorId), ["acc-card", "acc-checking"]);
+    equal(amounts(), [-1000]);
   });
 
   test("unlinking removes the item at Plaid and keeps the stored transactions", () => {

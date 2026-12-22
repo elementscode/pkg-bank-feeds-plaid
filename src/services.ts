@@ -125,6 +125,12 @@ function upsertAccounts(accounts: PlaidAccount[], institution: string): Map<stri
   const ids = new Map<string, string>();
 
   for (const account of accounts) {
+    /* Only deposit and card accounts are bank accounts. A loan or an
+       investment account at the same login is left out. */
+    if (account.type !== "depository" && account.type !== "credit") {
+      continue;
+    }
+
     const stored = upsertAccount({
       name: account.official_name || account.name,
       kind: kindOf(account),
@@ -289,8 +295,9 @@ export function syncItem(id: string): SyncResult {
     for (const transaction of transactions) {
       const accountId = accountIds.get(transaction.account_id);
 
+      /* A transaction on an account that is not a deposit or card account is not stored. */
       if (!accountId) {
-        throw new Error("Plaid sent a transaction for an account it does not list.");
+        continue;
       }
 
       if (!transaction.pending && transaction.pending_transaction_id) {
