@@ -1,0 +1,45 @@
+import "./style.css";
+import { Badge } from "@elements/ui/badge";
+import { Button } from "@elements/ui/button";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { PlaidItemSummary, formatDay } from "../../models";
+
+/**
+ * The linked banks as a table: the bank, whether its last sync worked, the
+ * day of that sync, and the buttons that sync it now or unlink it.
+ * `onSync` and `onUnlink` are called with the linked bank's id.
+ */
+<ItemList (
+  items: PlaidItemSummary[],
+  onSync: (id: string) => void | Promise<void> = () => {},
+  onUnlink: (id: string) => void | Promise<void> = () => {},
+)>
+  <Table label="Linked banks" class="bank-feeds-plaid-item-list">
+    <table>
+      <thead>
+        <tr>
+          <TableHead>Bank</TableHead>
+          <TableHead>Status</TableHead>
+          <TableHead>Last synced</TableHead>
+          <TableHead>Actions</TableHead>
+        </tr>
+      </thead>
+      <tbody>
+        <tr e:for={item of items}>
+          <TableCell>{item.institution}</TableCell>
+          <TableCell wrap>
+            <Badge e:if={item.status === "ok"} variant="success">Syncing</Badge>
+            <span e:else><Badge variant="danger">Stopped</Badge> {item.error}</span>
+          </TableCell>
+          <TableCell class="bank-feeds-plaid-muted">{formatDay(item.lastSyncedAt)}</TableCell>
+          <TableCell>
+            <div class="cluster is-xs">
+              <Button size="sm" onclick={() => onSync(item.id)}>Sync now</Button>
+              <Button size="sm" variant="danger" onclick={() => onUnlink(item.id)}>Unlink</Button>
+            </div>
+          </TableCell>
+        </tr>
+      </tbody>
+    </table>
+  </Table>
+</ItemList>

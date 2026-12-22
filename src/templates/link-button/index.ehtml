@@ -1,0 +1,136 @@
+import { Alert } from "@elements/ui/alert";
+import { Button } from "@elements/ui/button";
+import { LinkViewData } from "../../models";
+import { finishLink, newLinkToken } from "../../rpc";
+import { settle } from "../../settle";
+
+/* Plaid Link, loaded from Plaid with a script tag. It is not a dependency of the package. */
+const LINK_SCRIPT = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
+
+/* Where the link token is kept while a bank's OAuth sign in is open in the same tab. */
+const TOKEN_KEY = "bankFeedsPlaidLinkToken";
+
+interface LinkState {
+  busy: boolean;
+  error: string;
+}
+
+interface PlaidExit {
+  display_message?: string | null;
+  error_message?: string | null;
+}
+
+interface PlaidSuccess {
+  institution?: { name?: string | null } | null;
+}
+
+function loadPlaidLink(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if ((window as any).Plaid) {
+      resolve();
+
+      return;
+    }
+
+    const script = document.createElement("script");
+
+    script.src = LINK_SCRIPT;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Plaid Link did not load."));
+    document.head.appendChild(script);
+  });
+}
+
+function onSuccess(
+  link: LinkState,
+  publicToken: string,
+  metadata: PlaidSuccess,
+  onLinked: (data: LinkViewData) => void,
+) {
+  try {
+    const data = finishLink(publicToken, metadata?.institution?.name ?? "");
+
+    localStorage.removeItem(TOKEN_KEY);
+    onLinked(data);
+  }
+  catch (err) {
+    link.error = (err as Error).message;
+  }
+
+  link.busy = false;
+}
+
+/*
+ * Opens Plaid Link. On the OAuth return page it opens with the token the
+ * link started with and the address the bank returned to, which is how
+ * Plaid finishes an OAuth link.
+ */
+function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkViewData) => void) {
+  link.error = "";
+  link.busy = true;
+
+  try {
+    settle(loadPlaidLink());
+
+    let token = returning ? localStorage.getItem(TOKEN_KEY) ?? "" : "";
+
+    if (token === "") {
+      token = newLinkToken();
+      localStorage.setItem(TOKEN_KEY, token);
+    }
+
+    const config: Record<string, unknown> = {
+      token,
+      onSuccess: (publicToken: string, metadata: PlaidSuccess) => onSuccess(link, publicToken, metadata, onLinked),
+      onExit: (err: PlaidExit | null) => {
+        link.busy = false;
+
+        if (err) {
+          link.error = err.display_message ?? err.error_message ?? "The link was not finished.";
+        }
+      },
+    };
+
+    if (returning) {
+      config.receivedRedirectUri = window.location.href;
+    }
+
+    (window as any).Plaid.create(config).open();
+  }
+  catch (err) {
+    link.error = (err as Error).message;
+    link.busy = false;
+  }
+}
+
+function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkViewData) => void) {
+  if (returning) {
+    openLink(link, true, onLinked);
+  }
+}
+
+/**
+ * The "Link a bank" button. A click loads Plaid Link, gets a link token
+ * from the server and opens Link. When the person finishes, the public
+ * token goes to the server, which stores the bank, its accounts and the
+ * first sync, and `onLinked` is called with the link page's new data. With
+ * `returning`, the page a bank's OAuth sign in comes back to, Link opens
+ * again by itself to finish.
+ */
+<PlaidLinkButton (
+  returning: boolean = false,
+  label: string = "Link a bank",
+  onLinked: (data: LinkViewData) => void = () => {},
+  private link: LinkState = {
+    busy: false,
+    error: "",
+  },
+)>
+  <div class="stack is-md bank-feeds-plaid-link-button" oninsert={() => onInsert(link, returning, onLinked)}>
+    <div>
+      <Button variant="primary" loading={link.busy} onclick={() => openLink(link, false, onLinked)}>{label}</Button>
+    </div>
+
+    <Alert e:if={link.error !== ""} variant="danger" title="The bank was not linked" description={link.error} />
+  </div>
+</PlaidLinkButton>

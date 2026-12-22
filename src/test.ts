@@ -1,0 +1,472 @@
+import { Request, test, equal, throws, db } from "@elements/app";
+import { listAccounts, listPossibleDuplicates, listTransactions, recordTransactions } from "@elements/bank-feeds";
+import { createHash, generateKeyPairSync, sign } from "crypto";
+import { configure } from "./configure";
+import { SyncItemJob } from "./jobs/sync-item";
+import { linkPage, returnPage } from "./pages";
+import LinkPage from "./pages/link/template";
+import { PlaidError, PlaidSyncPage, PlaidTransaction, setPlaidTransport } from "./plaid";
+import { createLinkToken, linkItem, listItems, plaidAmountCents, removeItem, syncItem } from "./services";
+import { handleWebhook, verifyWebhook } from "./webhook";
+
+/* Recorded response shapes from Plaid's Sandbox, with invented values. */
+const EXCHANGE = { access_token: "access-sandbox-test", item_id: "item-test-1", request_id: "r1" };
+
+const ACCOUNTS = {
+  accounts: [
+    {
+      account_id: "acc-checking",
+      name: "Plaid Checking",
+      official_name: "Plaid Gold Standard 0% Interest Checking",
+      mask: "0000",
+      type: "depository",
+      subtype: "checking",
+      balances: { current: 110, iso_currency_code: "USD" },
+    },
+    {
+      account_id: "acc-card",
+      name: "Plaid Credit Card",
+      official_name: null,
+      mask: "3333",
+      type: "credit",
+      subtype: "credit card",
+      balances: { current: 410, iso_currency_code: "USD" },
+    },
+  ],
+  item: { item_id: "item-test-1", institution_id: "ins_test", institution_name: "Test Bank" },
+  request_id: "r2",
+};
+
+function transaction(id: string, amount: number, more: Partial<PlaidTransaction> = {}): PlaidTransaction {
+  return {
+    transaction_id: id,
+    account_id: "acc-checking",
+    amount,
+    date: "2026-12-10",
+    name: `Purchase ${id}`,
+    merchant_name: null,
+    pending: false,
+    pending_transaction_id: null,
+    ...more,
+  };
+}
+
+function page(more: Partial<PlaidSyncPage>): PlaidSyncPage {
+  return { added: [], modified: [], removed: [], next_cursor: "", has_more: false, ...more };
+}
+
+interface Call {
+  path: string;
+  body: Record<string, unknown>;
+}
+
+/*
+ * Answers Plaid calls from recorded responses. Each /transactions/sync
+ * call takes the next entry of `pages`. An entry that is an Error is
+ * thrown, as Plaid's error response would be.
+ */
+function plaid(pages: (PlaidSyncPage | Error)[]): Call[] {
+  const calls: Call[] = [];
+
+  setPlaidTransport((path, body) => {
+    calls.push({ path, body });
+
+    if (path === "/item/public_token/exchange") {
+      return EXCHANGE;
+    }
+
+    if (path === "/accounts/get") {
+      return ACCOUNTS;
+    }
+
+    if (path === "/link/token/create") {
+      return { link_token: "link-sandbox-test", expiration: "2026-12-22T22:00:00Z" };
+    }
+
+    if (path === "/item/remove") {
+      return { request_id: "r3" };
+    }
+
+    if (path === "/transactions/sync") {
+      const next = pages.shift();
+
+      if (!next) {
+        throw new Error("The test has no more recorded pages.");
+      }
+
+      if (next instanceof Error) {
+        throw next;
+      }
+
+      return next;
+    }
+
+    throw new Error(`The test has no recorded response for ${path}.`);
+  });
+
+  return calls;
+}
+
+function mutation(): PlaidError {
+  return new PlaidError(
+    "/transactions/sync",
+    400,
+    "TRANSACTIONS_ERROR",
+    "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION",
+    "Underlying transaction data changed since last page was fetched.",
+  );
+}
+
+function storedCursor(id: string): string {
+  return db.query<{ cursor: string }>`
+    select cursor
+    from bankFeedsPlaid.items
+    where id = ${id}
+  `.firstOrThrow().cursor;
+}
+
+function amounts(): number[] {
+  return listTransactions({ source: "plaid" }).map((each) => each.amountCents).sort((a, b) => a - b);
+}
+
+function syncCalls(calls: Call[]): Call[] {
+  return calls.filter((call) => call.path === "/transactions/sync");
+}
+
+test("bank feeds plaid", () => {
+  test("a Plaid amount is turned around: positive at Plaid is money leaving the account", () => {
+    equal(plaidAmountCents(12.34), -1234);
+    equal(plaidAmountCents(-500), 50000);
+    equal(plaidAmountCents(0.1 + 0.2), -30);
+    equal(plaidAmountCents(0), 0);
+  });
+
+  test("the link token asks for transactions, the days of history, the webhook and the return address", () => {
+    configure({
+      clientId: "client",
+      secret: "secret",
+      environment: "sandbox",
+      appUrl: "https://books.example.com/",
+      redirectUri: "https://books.example.com/bank/plaid/return",
+      clientName: "Books",
+    }, {
+      currentUserId: () => "user-7",
+    });
+
+    const calls = plaid([]);
+
+    equal(createLinkToken(), "link-sandbox-test");
+    equal(calls[0].path, "/link/token/create");
+    equal(calls[0].body, {
+      client_name: "Books",
+      language: "en",
+      country_codes: ["US"],
+      user: { client_user_id: "user-7" },
+      products: ["transactions"],
+      transactions: { days_requested: 730 },
+      webhook: "https://books.example.com/bank/plaid/webhook",
+      redirect_uri: "https://books.example.com/bank/plaid/return",
+    });
+  });
+
+  test("linking stores the bank, its accounts in bank-feeds and the first sync", () => {
+    const calls = plaid([
+      page({ added: [transaction("t1", 12.34), transaction("t2", -500)], next_cursor: "c1" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test", "Test Bank");
+    const accounts = listAccounts();
+
+    equal(calls.map((call) => call.path), ["/item/public_token/exchange", "/accounts/get", "/transactions/sync"]);
+    equal(calls[0].body, { public_token: "public-sandbox-test" });
+    equal(accounts.map((account) => [account.kind, account.mask, account.vendor, account.vendorId]), [
+      ["card", "3333", "plaid", "acc-card"],
+      ["checking", "0000", "plaid", "acc-checking"],
+    ]);
+    equal(accounts[1].institution, "Test Bank");
+    equal(amounts(), [-1234, 50000]);
+    equal(storedCursor(id), "c1");
+    equal(listItems().map((item) => [item.institution, item.status, item.error]), [["Test Bank", "ok", ""]]);
+    equal(JSON.stringify(listItems()).includes("access-sandbox-test"), false);
+  });
+
+  test("the Plaid object is stored as raw", () => {
+    plaid([page({ added: [transaction("t1", 12.34, { merchant_name: "Corner Shop" })], next_cursor: "c1" })]);
+    linkItem("public-sandbox-test");
+
+    const stored = listTransactions({ source: "plaid" })[0];
+
+    equal(stored.sourceId, "t1");
+    equal(stored.description, "Purchase t1");
+    equal((stored.raw as PlaidTransaction).merchant_name, "Corner Shop");
+    equal((stored.raw as PlaidTransaction).amount, 12.34);
+  });
+
+  test("every page is read while has_more, and the cursor is the last page's", () => {
+    const calls = plaid([
+      page({}),
+      page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
+      page({ added: [transaction("t2", 2)], next_cursor: "c2", has_more: true }),
+      page({ added: [transaction("t3", 3)], next_cursor: "c3" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+    const result = syncItem(id);
+
+    equal(result.pages, 3);
+    equal(result.added, 3);
+    equal(amounts(), [-300, -200, -100]);
+    equal(storedCursor(id), "c3");
+    equal(syncCalls(calls).map((call) => call.body.cursor), [undefined, undefined, "c1", "c2"]);
+  });
+
+  test("the cursor is saved only after the whole page set is recorded", () => {
+    const calls = plaid([
+      page({ added: [transaction("t0", 9)], next_cursor: "c0" }),
+      page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
+      new PlaidError("/transactions/sync", 400, "ITEM_ERROR", "ITEM_LOGIN_REQUIRED", "the login details of this item have changed"),
+      page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
+      page({ added: [transaction("t2", 2)], next_cursor: "c2" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+
+    let code = "";
+
+    try {
+      syncItem(id);
+    }
+    catch (err) {
+      code = (err as PlaidError).code;
+    }
+
+    equal(code, "ITEM_LOGIN_REQUIRED");
+    equal(storedCursor(id), "c0");
+    equal(amounts(), [-900]);
+    equal(listItems()[0].status, "error");
+    equal(listItems()[0].error.includes("ITEM_LOGIN_REQUIRED"), true);
+
+    const result = syncItem(id);
+
+    equal(result.added, 2);
+    equal(storedCursor(id), "c2");
+    equal(listItems()[0].status, "ok");
+    equal(syncCalls(calls).map((call) => call.body.cursor), [undefined, "c0", "c1", "c0", "c1"]);
+  });
+
+  test("a change during paging reads the pages again from the stored cursor", () => {
+    const calls = plaid([
+      page({ added: [transaction("t0", 9)], next_cursor: "c0" }),
+      page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
+      mutation(),
+      page({ added: [transaction("t1", 1), transaction("t1b", 5)], next_cursor: "d1", has_more: true }),
+      page({ added: [transaction("t2", 2)], next_cursor: "d2" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+    const result = syncItem(id);
+
+    equal(result.restarts, 1);
+    equal(result.added, 3);
+    equal(amounts(), [-900, -500, -200, -100]);
+    equal(storedCursor(id), "d2");
+    equal(syncCalls(calls).map((call) => call.body.cursor), [undefined, "c0", "c1", "c0", "d1"]);
+  });
+
+  test("a posted transaction replaces the pending one it names", () => {
+    plaid([
+      page({ added: [transaction("p1", 20, { pending: true })], next_cursor: "c1" }),
+      page({
+        added: [transaction("t1", 21.5, { pending_transaction_id: "p1", date: "2026-12-11" })],
+        removed: [{ transaction_id: "p1" }],
+        next_cursor: "c2",
+      }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+
+    equal(listTransactions({ source: "plaid" }).map((each) => [each.sourceId, each.pending, each.reportedAt]), [
+      ["p1", true, null],
+    ]);
+
+    const result = syncItem(id);
+    const stored = listTransactions({ source: "plaid" });
+
+    equal(result.removed, 1);
+    equal(stored.map((each) => [each.sourceId, each.pending, each.amountCents]), [["t1", false, -2150]]);
+    equal(stored[0].reportedAt !== null, true);
+  });
+
+  test("a posted transaction replaces its pending one when Plaid does not list the removal", () => {
+    plaid([
+      page({ added: [transaction("p1", 20, { pending: true })], next_cursor: "c1" }),
+      page({ added: [transaction("t1", 20, { pending_transaction_id: "p1" })], next_cursor: "c2" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+
+    syncItem(id);
+
+    equal(listTransactions({ source: "plaid" }).map((each) => each.sourceId), ["t1"]);
+  });
+
+  test("a modified transaction changes the stored row, and a removed one is deleted", () => {
+    plaid([
+      page({ added: [transaction("t1", 10), transaction("t2", 20)], next_cursor: "c1" }),
+      page({ modified: [transaction("t1", 11)], removed: [{ transaction_id: "t2" }], next_cursor: "c2" }),
+    ]);
+
+    const id = linkItem("public-sandbox-test");
+    const result = syncItem(id);
+
+    equal(result.changed, 1);
+    equal(result.removed, 1);
+    equal(amounts(), [-1100]);
+  });
+
+  test("a sync run twice adds nothing", () => {
+    const first = page({ added: [transaction("t1", 10), transaction("t2", 20)], next_cursor: "c1" });
+
+    plaid([first, { ...first }, page({ next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+    const again = syncItem(id);
+    const empty = syncItem(id);
+
+    equal(again.added, 0);
+    equal(again.unchanged, 2);
+    equal(empty.added + empty.changed + empty.removed, 0);
+    equal(amounts(), [-2000, -1000]);
+  });
+
+  test("a Plaid transaction that matches an imported CSV row is held as a possible duplicate", () => {
+    plaid([page({}), page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+    const checking = listAccounts().find((account) => account.vendorId === "acc-checking")!;
+
+    recordTransactions(checking.id, [
+      { postedOn: "2026-12-10", description: "PURCHASE", amountCents: -1000, source: "csv", sourceId: "row-1" },
+    ]);
+
+    const result = syncItem(id);
+
+    equal(result.duplicates, 1);
+    equal(listTransactions({ accountId: checking.id }).length, 1);
+    equal(listPossibleDuplicates(checking.id).map((each) => each.source), ["plaid"]);
+  });
+
+  test("unlinking removes the item at Plaid and keeps the stored transactions", () => {
+    const calls = plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+    const id = linkItem("public-sandbox-test");
+
+    removeItem(id);
+
+    equal(calls[calls.length - 1], { path: "/item/remove", body: { access_token: "access-sandbox-test" } });
+    equal(listItems().length, 0);
+    equal(amounts(), [-1000]);
+  });
+
+  test("the sync job syncs its item", () => {
+    plaid([page({}), page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+    const job = new SyncItemJob({ itemId: id });
+
+    job.run();
+
+    equal(amounts(), [-1000]);
+  });
+
+  test("a webhook is accepted only with Plaid's signature over its body", () => {
+    const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const jwk = pair.publicKey.export({ format: "jwk" });
+    const now = new Date("2026-12-22T12:00:00Z");
+    const body = Buffer.from('{\n  "webhook_type": "TRANSACTIONS",\n  "webhook_code": "SYNC_UPDATES_AVAILABLE"\n}');
+    let keyCalls = 0;
+
+    setPlaidTransport((path, request) => {
+      keyCalls++;
+
+      if (path !== "/webhook_verification_key/get") {
+        throw new Error(`Unexpected call to ${path}.`);
+      }
+
+      const expired = request.key_id === "kid-expired" ? 1766000000 : null;
+
+      return { key: { ...jwk, alg: "ES256", kid: request.key_id, use: "sig", created_at: 1765000000, expired_at: expired } };
+    });
+
+    function part(value: object): string {
+      return Buffer.from(JSON.stringify(value)).toString("base64url");
+    }
+
+    function jwt(kid: string, iat: number, signedBody: Buffer, alg: string = "ES256"): string {
+      const head = part({ alg, kid, typ: "JWT" });
+      const payload = part({ iat, request_body_sha256: createHash("sha256").update(signedBody).digest("hex") });
+      const signature = sign("sha256", Buffer.from(`${head}.${payload}`), { key: pair.privateKey, dsaEncoding: "ieee-p1363" });
+
+      return `${head}.${payload}.${signature.toString("base64url")}`;
+    }
+
+    const iat = now.getTime() / 1000 - 30;
+
+    verifyWebhook(body, jwt("kid-1", iat, body), now);
+    verifyWebhook(body, jwt("kid-1", iat, body), now);
+
+    /* The key is read from Plaid once and kept. */
+    equal(keyCalls, 1);
+
+    throws(() => verifyWebhook(body, undefined, now));
+    throws(() => verifyWebhook(Buffer.from("{}"), jwt("kid-1", iat, body), now));
+    throws(() => verifyWebhook(body, jwt("kid-1", iat - 600, body), now));
+    throws(() => verifyWebhook(body, jwt("kid-1", iat, body, "HS256"), now));
+    throws(() => verifyWebhook(body, jwt("kid-expired", iat, body), now));
+
+    const forged = jwt("kid-1", iat, body).split(".");
+
+    forged[1] = part({ iat, request_body_sha256: createHash("sha256").update("{}").digest("hex") });
+
+    throws(() => verifyWebhook(Buffer.from("{}"), forged.join("."), now));
+  });
+
+  test("SYNC_UPDATES_AVAILABLE for a linked bank schedules its sync job", () => {
+    plaid([page({})]);
+    linkItem("public-sandbox-test");
+
+    const jobId = handleWebhook({
+      webhook_type: "TRANSACTIONS",
+      webhook_code: "SYNC_UPDATES_AVAILABLE",
+      item_id: "item-test-1",
+    });
+
+    equal(typeof jobId, "string");
+    equal(handleWebhook({ webhook_type: "TRANSACTIONS", webhook_code: "SYNC_UPDATES_AVAILABLE", item_id: "other" }), null);
+    equal(handleWebhook({ webhook_type: "ITEM", webhook_code: "ERROR", item_id: "item-test-1" }), null);
+  });
+
+  test("the pages refuse without authorize, and the link page lists the linked banks", () => {
+    plaid([page({})]);
+    linkItem("public-sandbox-test", "Test Bank");
+
+    const request = { params: {} } as unknown as Request;
+
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {});
+
+    throws(() => {
+      linkPage(request);
+    });
+
+    configure({ clientId: "client", secret: "secret", environment: "sandbox", path: "/money/plaid" }, {
+      authorize: () => {},
+    });
+
+    const html = new LinkPage(linkPage(request)).toHtml();
+
+    equal(html.includes("Test Bank"), true);
+    equal(html.includes("Link a bank"), true);
+    equal(html.includes("access-sandbox-test"), false);
+    equal(returnPage(request).returning, true);
+    equal(returnPage(request).path, "/money/plaid");
+  });
+});

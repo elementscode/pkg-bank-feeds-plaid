@@ -1,0 +1,18 @@
+import { PlaidItemSummary } from "../../models";
+import { LinkView } from "../../templates/link-view";
+
+<html lang="en" class="page-bank-feeds-plaid-link" (
+  path: string,
+  items: PlaidItemSummary[],
+  returning: boolean = false,
+)>
+  <head>
+    <title>Linked banks</title>
+    <meta name="description" content="The banks linked through Plaid, and the button that links another.">
+  </head>
+  <body>
+    <main class="container">
+      <LinkView {path} {items} {returning} />
+    </main>
+  </body>
+</html>
