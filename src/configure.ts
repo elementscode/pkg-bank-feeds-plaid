@@ -11,11 +11,8 @@ export interface BankFeedsPlaidOptions {
   /** The Plaid secret for the environment. It is never logged. */
   secret: string;
 
-  /**
-   * "sandbox" or "production". It is typed as a string because a value from
-   * config.jsoc is a string. `configure` throws on any other value.
-   */
-  environment: string;
+  /** Which Plaid the keys belong to. `configure` throws on any other value. */
+  environment: PlaidEnvironment;
 
   /** The path the app mounts `router` at. Links in the pages start with it. */
   path?: string;

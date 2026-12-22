@@ -156,3 +156,13 @@ app.cron("every day at 5am", "plaid sync", () => bankFeedsPlaid.scheduleDailySyn
 `requireUser` and `requireRole` are the app's own functions. A hook that takes
 no argument, `authorize: () => requireUser()`, decides every action the same
 way.
+
+The options have precise types. A value from `config.jsoc` is typed as a
+plain string, so the app casts at the call, and `configure` checks the value
+when the app starts:
+
+```ts
+import type { BankFeedsPlaidOptions } from "@elements/bank-feeds-plaid";
+
+bankFeedsPlaid.configure(config.bankFeedsPlaid as BankFeedsPlaidOptions, { ... });
+```
