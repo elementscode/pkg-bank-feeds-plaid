@@ -55,14 +55,8 @@ export interface SyncResult {
   restarts: number;
 }
 
-/** The attributes of LinkView, returned by linkPage and returnPage. */
-export interface LinkViewData {
-  path: string;
-  items: PlaidItemSummary[];
-
-  /** True on the page Plaid returns to after a bank's OAuth sign in. */
-  returning: boolean;
-}
+/* The link page's data, which the PlaidLinkButton template hands to onLinked. */
+export type { LinkData } from "./pages/link";
 
 /** The day of a timestamp, "2026-12-14", in UTC, so the server and the browser print the same text. */
 export function formatDay(at: Date | null): string {

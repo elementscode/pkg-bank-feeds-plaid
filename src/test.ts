@@ -1,11 +1,13 @@
-import { Request, test, equal, throws, db } from "@elements/app";
+import { Request, Response, test, equal, throws, db } from "@elements/app";
 import { listAccounts, listPossibleDuplicates, listTransactions, recordTransactions } from "@elements/bank-feeds";
 import { createHash, generateKeyPairSync, sign } from "#crypto";
 import { configure } from "./configure";
 import { SyncItemJob } from "./jobs/sync-item";
 import { BankFeedsPlaidAction } from "./models";
-import { linkPage, returnPage } from "./pages";
-import LinkPage from "./pages/link/template";
+import loadLink from "./pages/link";
+import { Link } from "./pages/link/template";
+import loadReturn from "./pages/return";
+import { Return } from "./pages/return/template";
 import { finishLink, newLinkToken, syncItemNow, unlinkItem } from "./rpc";
 import { PlaidError, PlaidSyncPage, PlaidTransaction, setPlaidTransport } from "./plaid";
 import { createLinkToken, linkItem, listItems, plaidAmountCents, removeItem, syncItem } from "./services";
@@ -139,6 +141,9 @@ function storedCursor(id: string): string {
 function amounts(): number[] {
   return listTransactions({ source: "plaid" }).map((each) => each.amountCents).sort((a, b) => a - b);
 }
+
+/* No page's load writes to the response. */
+const response = {} as Response;
 
 /* The message of the error the hook of refuse() throws. */
 const REFUSED = "refused by the test's authorize hook";
@@ -500,27 +505,28 @@ test("bank feeds plaid", () => {
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {});
 
     throws(() => {
-      linkPage(request);
+      loadLink(request, response);
     });
 
     configure({ clientId: "client", secret: "secret", environment: "sandbox", path: "/money/plaid" }, {
       authorize: () => {},
     });
 
-    const html = new LinkPage(linkPage(request)).toHtml();
+    const html = new Link({ data: loadLink(request, response) }).toHtml();
 
     equal(html.includes("Test Bank"), true);
     equal(html.includes("Link a bank"), true);
     equal(html.includes("access-sandbox-test"), false);
-    equal(returnPage(request).returning, true);
-    equal(returnPage(request).path, "/money/plaid");
+    equal(loadReturn(request, response).returning, true);
+    equal(loadReturn(request, response).path, "/money/plaid");
+    equal(new Return({ data: loadReturn(request, response) }).toHtml().includes("Finishing the link with your bank."), true);
   });
 
   test("a hook that takes no argument is accepted and allows every action", () => {
     plaid([]);
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
 
-    equal(linkPage({ params: {} } as unknown as Request).items.length, 0);
+    equal(loadLink({ params: {} } as unknown as Request, response).items.length, 0);
     equal(newLinkToken(), "link-sandbox-test");
   });
 
@@ -530,8 +536,8 @@ test("bank feeds plaid", () => {
 
     const request = { params: {} } as unknown as Request;
 
-    refused(() => linkPage(request));
-    refused(() => returnPage(request));
+    refused(() => loadLink(request, response));
+    refused(() => loadReturn(request, response));
 
     /* An action the hook allows is not refused. */
     equal(newLinkToken(), "link-sandbox-test");

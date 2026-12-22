@@ -1,6 +1,6 @@
 import { Alert } from "@elements/ui/alert";
 import { Button } from "@elements/ui/button";
-import { LinkViewData } from "../../models";
+import type { LinkData } from "../../models";
 import { finishLink, newLinkToken } from "../../rpc";
 import { settle } from "../../settle";
 
@@ -45,7 +45,7 @@ function onSuccess(
   link: LinkState,
   publicToken: string,
   metadata: PlaidSuccess,
-  onLinked: (data: LinkViewData) => void,
+  onLinked: (data: LinkData) => void,
 ) {
   try {
     const data = finishLink(publicToken, metadata?.institution?.name ?? "");
@@ -65,7 +65,7 @@ function onSuccess(
  * link started with and the address the bank returned to, which is how
  * Plaid finishes an OAuth link.
  */
-function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkViewData) => void) {
+function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkData) => void) {
   link.error = "";
   link.busy = true;
 
@@ -103,7 +103,7 @@ function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkView
   }
 }
 
-function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkViewData) => void) {
+function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkData) => void) {
   if (returning) {
     openLink(link, true, onLinked);
   }
@@ -120,7 +120,7 @@ function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkView
 <PlaidLinkButton (
   returning: boolean = false,
   label: string = "Link a bank",
-  onLinked: (data: LinkViewData) => void = () => {},
+  onLinked: (data: LinkData) => void = () => {},
   private link: LinkState = {
     busy: false,
     error: "",

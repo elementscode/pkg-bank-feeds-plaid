@@ -1,18 +1,12 @@
-import { PlaidItemSummary } from "../../models";
-import { LinkView } from "../../templates/link-view";
+import type { ReturnData } from "./index";
+import { Link } from "../link/template";
 
-<html lang="en" class="page-bank-feeds-plaid-return" (
-  path: string,
-  items: PlaidItemSummary[],
-  returning: boolean = false,
-)>
-  <head>
-    <title>Finishing the link</title>
-    <meta name="description" content="The banks linked through Plaid, and the button that links another.">
-  </head>
-  <body>
-    <main class="container">
-      <LinkView {path} {items} {returning} />
-    </main>
-  </body>
-</html>
+/**
+ * The page a bank's OAuth sign in comes back to. It is the link page with
+ * `data.returning` true, so the "Link a bank" button opens Plaid Link again
+ * at once with the returned address, and the browser goes to the link page
+ * when the link is finished. `data` is what the page's `load` returns.
+ */
+<Return (data: ReturnData)>
+  <Link {data} />
+</Return>

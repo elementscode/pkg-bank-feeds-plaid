@@ -14,7 +14,7 @@ export interface BankFeedsPlaidOptions {
   /** Which Plaid the keys belong to. `configure` throws on any other value. */
   environment: PlaidEnvironment;
 
-  /** The path the app mounts `router` at. Links in the pages start with it. */
+  /** The path the app routes the link page at, and mounts `router` under. */
   path?: string;
 
   /** The app's public address, "https://books.example.com". The webhook address is made from it. */

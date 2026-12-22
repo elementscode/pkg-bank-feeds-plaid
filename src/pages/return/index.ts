@@ -1,7 +1,21 @@
 import { Request, Response } from "@elements/app";
-import { returnPage } from "../../pages";
-import html from "./template";
+import { authorize } from "../../configure";
+import { BankFeedsPlaidAction } from "../../models";
+import { LinkData, linkData } from "../link";
 
-export default function route(req: Request, res: Response) {
-  return new html(returnPage(req));
+/** What the return page draws: the link page's data, with `returning` true. */
+export type ReturnData = LinkData;
+
+/**
+ * Loads the page a bank's OAuth sign in comes back to. The template opens
+ * Plaid Link again there to finish the link. It has a route's signature,
+ * so it can call redirect(), throw a not-found error, or set a status,
+ * cookie or header.
+ *
+ * @server
+ */
+export default function load(req: Request, res: Response): ReturnData {
+  authorize(BankFeedsPlaidAction.Read);
+
+  return linkData(true);
 }
