@@ -1,5 +1,5 @@
 import { ForbiddenError } from "@elements/app";
-import { PlaidEnvironment } from "./models";
+import { BankFeedsPlaidAction, PlaidEnvironment } from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.bankFeedsPlaid`.
@@ -39,12 +39,13 @@ export interface BankFeedsPlaidOptions {
  */
 export interface BankFeedsPlaidHooks {
   /**
-   * Decides whether the current session may link and sync banks. It throws
-   * to refuse. Every page and every `@rpc` function of the package calls it
-   * first. With no `authorize` passed, they refuse. The webhook route does
-   * not call it: it checks Plaid's signature.
+   * Decides whether the current session may take the action. It throws to
+   * refuse. Every page and every `@rpc` function of the package calls it
+   * first with the action the function performs. With no `authorize`
+   * passed, they refuse. The webhook route does not call it: it checks
+   * Plaid's signature.
    */
-  authorize?: () => void;
+  authorize?: (action: BankFeedsPlaidAction) => unknown;
 
   /** A stable id for the current user, sent to Plaid as `client_user_id`. Left out, "owner" is sent. */
   currentUserId?: () => string | Promise<string>;
@@ -110,14 +111,15 @@ export function plaidHooks(): BankFeedsPlaidHooks {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session.
+ * Throws unless the app's `authorize` hook allows the current session to
+ * take the action.
  *
  * @server
  */
-export function authorize(): void {
+export function authorize(action: BankFeedsPlaidAction): void {
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
   }
 
-  hooks.authorize();
+  hooks.authorize(action);
 }

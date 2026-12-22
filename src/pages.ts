@@ -1,6 +1,6 @@
 import { Request } from "@elements/app";
 import { authorize, plaidOptions } from "./configure";
-import { LinkViewData } from "./models";
+import { BankFeedsPlaidAction, LinkViewData } from "./models";
 import { listItems } from "./services";
 
 /**
@@ -22,7 +22,7 @@ export function linkData(returning: boolean = false): LinkViewData {
  * @server
  */
 export function linkPage(req: Request): LinkViewData {
-  authorize();
+  authorize(BankFeedsPlaidAction.Read);
 
   return linkData();
 }
@@ -35,7 +35,7 @@ export function linkPage(req: Request): LinkViewData {
  * @server
  */
 export function returnPage(req: Request): LinkViewData {
-  authorize();
+  authorize(BankFeedsPlaidAction.Read);
 
   return linkData(true);
 }

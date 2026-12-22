@@ -3,8 +3,10 @@ import { listAccounts, listPossibleDuplicates, listTransactions, recordTransacti
 import { createHash, generateKeyPairSync, sign } from "crypto";
 import { configure } from "./configure";
 import { SyncItemJob } from "./jobs/sync-item";
+import { BankFeedsPlaidAction } from "./models";
 import { linkPage, returnPage } from "./pages";
 import LinkPage from "./pages/link/template";
+import { finishLink, newLinkToken, syncItemNow, unlinkItem } from "./rpc";
 import { PlaidError, PlaidSyncPage, PlaidTransaction, setPlaidTransport } from "./plaid";
 import { createLinkToken, linkItem, listItems, plaidAmountCents, removeItem, syncItem } from "./services";
 import { handleWebhook, verifyWebhook } from "./webhook";
@@ -136,6 +138,27 @@ function storedCursor(id: string): string {
 
 function amounts(): number[] {
   return listTransactions({ source: "plaid" }).map((each) => each.amountCents).sort((a, b) => a - b);
+}
+
+/* The message of the error the hook of refuse() throws. */
+const REFUSED = "refused by the test's authorize hook";
+
+/* Configures the package with an authorize hook that throws for one action and allows the others. */
+function refuse(action: BankFeedsPlaidAction): void {
+  configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {
+    authorize: (asked: BankFeedsPlaidAction) => {
+      if (asked === action) {
+        throw new Error(REFUSED);
+      }
+    },
+  });
+}
+
+/* Checks that the call throws the error of the hook of refuse(). */
+function refused(call: () => unknown): void {
+  const err = throws(call);
+
+  equal(err.message, REFUSED);
 }
 
 function syncCalls(calls: Call[]): Call[] {
@@ -491,5 +514,57 @@ test("bank feeds plaid", () => {
     equal(html.includes("access-sandbox-test"), false);
     equal(returnPage(request).returning, true);
     equal(returnPage(request).path, "/money/plaid");
+  });
+
+  test("a hook that takes no argument is accepted and allows every action", () => {
+    plaid([]);
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
+
+    equal(linkPage({ params: {} } as unknown as Request).items.length, 0);
+    equal(newLinkToken(), "link-sandbox-test");
+  });
+
+  test("a hook that refuses Read refuses the link page and the return page and no other action", () => {
+    plaid([]);
+    refuse(BankFeedsPlaidAction.Read);
+
+    const request = { params: {} } as unknown as Request;
+
+    refused(() => linkPage(request));
+    refused(() => returnPage(request));
+
+    /* An action the hook allows is not refused. */
+    equal(newLinkToken(), "link-sandbox-test");
+  });
+
+  test("a hook that refuses Link refuses the link token, finishing a link and unlinking and no other action", () => {
+    const calls = plaid([page({}), page({})]);
+    const id = linkItem("public-sandbox-test", "Test Bank");
+    const before = calls.length;
+
+    refuse(BankFeedsPlaidAction.Link);
+
+    refused(() => newLinkToken());
+    refused(() => finishLink("public-sandbox-test", "Test Bank"));
+    refused(() => unlinkItem(id));
+    equal(calls.length, before);
+    equal(listItems().length, 1);
+
+    /* An action the hook allows is not refused. */
+    equal(syncItemNow(id).items.length, 1);
+  });
+
+  test("a hook that refuses Sync refuses a sync started by a person and no other action", () => {
+    const calls = plaid([page({})]);
+    const id = linkItem("public-sandbox-test", "Test Bank");
+    const before = calls.length;
+
+    refuse(BankFeedsPlaidAction.Sync);
+
+    refused(() => syncItemNow(id));
+    equal(calls.length, before);
+
+    /* An action the hook allows is not refused. */
+    equal(unlinkItem(id).items.length, 0);
   });
 });

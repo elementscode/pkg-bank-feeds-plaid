@@ -36,8 +36,24 @@ configure(opts?: BankFeedsPlaidOptions, hooks?: BankFeedsPlaidHooks): void
 
 | Hook | Type | Called |
 |---|---|---|
-| `authorize` | `() => void` | First, by every page and every `@rpc` function. It throws to refuse. With no `authorize` hook they refuse. The webhook route does not call it. |
+| `authorize` | `(action: BankFeedsPlaidAction) => unknown` | First, by every page function and every `@rpc` function, with the action that function performs. It throws to refuse. With no `authorize` hook every page function and every `@rpc` function throws `ForbiddenError`. The webhook route does not call it. |
 | `currentUserId` | `() => string \| Promise<string>` | When a link token is made. The id is sent to Plaid as `client_user_id`. With no hook, `"owner"` is sent. |
+
+## Actions
+
+`BankFeedsPlaidAction` is an enum exported from `@elements/bank-feeds-plaid`
+and `@elements/bank-feeds-plaid/models`. Each page function and each `@rpc`
+function passes one member to the `authorize` hook before it reads or writes.
+
+| Member | Allows | Functions that pass it |
+|---|---|---|
+| `BankFeedsPlaidAction.Read` | Seeing the linked banks, their status and the time of their last sync. | `linkPage`, `returnPage` |
+| `BankFeedsPlaidAction.Link` | Linking a bank through Plaid Link and unlinking a linked bank. | `newLinkToken`, `finishLink`, `unlinkItem` |
+| `BankFeedsPlaidAction.Sync` | Starting a sync of a linked bank's transactions. | `syncItemNow` |
+
+The `@rpc` functions are in `src/rpc.ts` and `LinkView` calls them. The
+webhook route, the sync jobs and the daily sync pass no action, because no
+person's session starts them. The webhook route verifies Plaid's signature.
 
 ## Functions
 
@@ -113,7 +129,18 @@ import * as bankFeedsPlaid from "@elements/bank-feeds-plaid";
 import { router as bankFeedsPlaidRouter } from "@elements/bank-feeds-plaid/router";
 
 bankFeedsPlaid.configure(config.bankFeedsPlaid, {
-  authorize: () => requireUser(),
+  authorize: (action) => {
+    switch (action) {
+      case bankFeedsPlaid.BankFeedsPlaidAction.Read:
+      case bankFeedsPlaid.BankFeedsPlaidAction.Sync:
+        requireUser();
+        break;
+
+      case bankFeedsPlaid.BankFeedsPlaidAction.Link:
+        requireRole("owner");
+        break;
+    }
+  },
 });
 
 // Before the bank-feeds router, because "/bank/*" also matches "/bank/plaid".
@@ -123,4 +150,6 @@ app.route("/bank/*", bankFeedsRouter);
 app.cron("every day at 5am", "plaid sync", () => bankFeedsPlaid.scheduleDailySync());
 ```
 
-`requireUser` is the app's own function.
+`requireUser` and `requireRole` are the app's own functions. A hook that takes
+no argument, `authorize: () => requireUser()`, decides every action the same
+way.

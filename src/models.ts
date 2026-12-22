@@ -1,3 +1,15 @@
+/** What a person can do with the Plaid bank links. The app's `authorize` hook is given one. */
+export enum BankFeedsPlaidAction {
+  /** See the linked banks, their status and the time of their last sync. */
+  Read,
+
+  /** Link a bank through Plaid Link and unlink a linked bank. */
+  Link,
+
+  /** Start a sync of a linked bank's transactions. */
+  Sync,
+}
+
 export type PlaidEnvironment = "sandbox" | "production";
 
 export type PlaidItemStatus = "ok" | "error";

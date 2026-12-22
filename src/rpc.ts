@@ -1,5 +1,5 @@
 import { authorize } from "./configure";
-import { LinkViewData } from "./models";
+import { BankFeedsPlaidAction, LinkViewData } from "./models";
 import { linkData } from "./pages";
 import { createLinkToken, linkItem, removeItem, syncItem } from "./services";
 
@@ -9,7 +9,7 @@ import { createLinkToken, linkItem, removeItem, syncItem } from "./services";
  * @rpc
  */
 export function newLinkToken(): string {
-  authorize();
+  authorize(BankFeedsPlaidAction.Link);
 
   return createLinkToken();
 }
@@ -21,7 +21,7 @@ export function newLinkToken(): string {
  * @rpc
  */
 export function finishLink(publicToken: string, institutionName: string): LinkViewData {
-  authorize();
+  authorize(BankFeedsPlaidAction.Link);
   linkItem(publicToken, institutionName);
 
   return linkData();
@@ -29,7 +29,7 @@ export function finishLink(publicToken: string, institutionName: string): LinkVi
 
 /** @rpc */
 export function syncItemNow(id: string): LinkViewData {
-  authorize();
+  authorize(BankFeedsPlaidAction.Sync);
   syncItem(id);
 
   return linkData();
@@ -37,7 +37,7 @@ export function syncItemNow(id: string): LinkViewData {
 
 /** @rpc */
 export function unlinkItem(id: string): LinkViewData {
-  authorize();
+  authorize(BankFeedsPlaidAction.Link);
   removeItem(id);
 
   return linkData();
