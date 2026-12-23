@@ -1,5 +1,4 @@
 import { plaidOptions } from "./configure";
-import { settle } from "./settle";
 
 /**
  * An error Plaid returned. `code` is Plaid's `error_code`, such as
@@ -83,8 +82,18 @@ export function setPlaidTransport(next?: PlaidTransport): void {
   transport = next ?? fetchTransport;
 }
 
+/**
+ * Sends one request to Plaid through the transport and returns the parsed
+ * response. The build sends each call to postAsync and awaits it.
+ *
+ * @redirect to=postAsync
+ */
 function post<T>(path: string, body: Record<string, unknown>): T {
-  return settle(transport(path, body)) as T;
+  throw new Error("@elements/bank-feeds-plaid: post() is called through postAsync().");
+}
+
+async function postAsync<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  return (await transport(path, body)) as T;
 }
 
 export interface PlaidAccount {

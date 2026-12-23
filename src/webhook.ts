@@ -7,8 +7,15 @@ import { findItemId } from "./services";
 /* A webhook older than this many seconds is refused, as Plaid's documentation says. */
 const MAX_AGE_SECONDS = 5 * 60;
 
-/* Plaid's public keys by key id. A key does not change, so it is fetched once per process. */
-const keys = new Map<string, PlaidWebhookKey>();
+/*
+ * How long a fetched key is used before it is fetched again. Plaid expires
+ * a key when it rotates its keys, and says so in the key's `expired_at`, so
+ * a key kept longer than this could be used after Plaid expired it.
+ */
+const KEY_MAX_AGE_MS = 60 * 60_000;
+
+/* Plaid's public keys by key id, each with the time it was fetched. */
+const keys = new Map<string, { key: PlaidWebhookKey; fetchedAt: number }>();
 
 /** Thrown when a webhook's signature does not prove it came from Plaid. */
 export class WebhookError extends Error {
@@ -27,16 +34,17 @@ function decodePart<T>(part: string): T {
   }
 }
 
-function keyFor(keyId: string): PlaidWebhookKey {
+/* The key with the id: the fetched one while it is less than an hour old, or else fetched from Plaid again. */
+function keyFor(keyId: string, now: Date): PlaidWebhookKey {
   const cached = keys.get(keyId);
 
-  if (cached) {
-    return cached;
+  if (cached && now.getTime() - cached.fetchedAt < KEY_MAX_AGE_MS) {
+    return cached.key;
   }
 
   const key = webhookVerificationKeyGet(keyId);
 
-  keys.set(keyId, key);
+  keys.set(keyId, { key, fetchedAt: now.getTime() });
 
   return key;
 }
@@ -65,8 +73,7 @@ export function verifyWebhook(body: Uint8Array, header: string | undefined, now:
     throw new WebhookError("The webhook is not signed with ES256.");
   }
 
-  const jwk = keyFor(head.kid);
-
+  const jwk = keyFor(head.kid, now);
   if (jwk.expired_at) {
     throw new WebhookError("The webhook is signed with an expired key.");
   }

@@ -69,8 +69,3 @@ export interface SyncResult {
 
 /* The link page's data, which the PlaidLinkButton template hands to onLinked. */
 export type { LinkData } from "./pages/link";
-
-/** The day of a timestamp, "2026-12-14", in UTC, so the server and the browser print the same text. */
-export function formatDay(at: Date | null): string {
-  return at ? new Date(at).toISOString().slice(0, 10) : "";
-}

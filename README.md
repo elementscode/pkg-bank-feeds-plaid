@@ -64,6 +64,12 @@ configure(opts?: BankFeedsPlaidOptions, hooks?: BankFeedsPlaidHooks): void
 | `authorize` | `(action: BankFeedsPlaidAction) => boolean \| Promise<boolean>` | First, by every page's `load` function and every `@rpc` function, with the action that function performs. It returns `true` to allow. A hook that returns `false`, returns nothing or throws refuses. With no `authorize` hook every `load` function and every `@rpc` function throws `ForbiddenError`. The webhook route does not call it. |
 | `currentUserId` | `() => string \| Promise<string>` | When a link token is made. The id is sent to Plaid as `client_user_id`. With no hook, `"owner"` is sent. |
 
+The package waits for both hooks, so a hook can be `async` and read the app's
+database. `authorize` in `src/configure.ts` carries the build tag
+`@redirect to=authorizeAsync`, and the build awaits `authorizeAsync` at each
+call. `authorizeAsync` throws `ForbiddenError` unless the hook's answer is
+`true`.
+
 ## Actions
 
 `BankFeedsPlaidAction` is an enum exported from `@elements/bank-feeds-plaid`
@@ -90,8 +96,7 @@ All carry the `@server` build tag and are exported from
 | `createLinkToken(): string` | Calls `/link/token/create` for the `transactions` product with `daysRequested`, the webhook address and the redirect address. |
 | `linkItem(publicToken: string, institutionName?: string): string` | Calls `/item/public_token/exchange` and `/accounts/get`, stores the Item, stores each deposit and card account with `bankFeeds.upsertAccount`, records each in `itemAccounts`, and runs the first sync. Returns the Item's row id. |
 | `syncItem(id: string): SyncResult` | Reads every page of `/transactions/sync` since the stored cursor and writes the result through bank-feeds. |
-| `syncAllItems(): Record<string, SyncResult \| null>` | Syncs every linked bank. |
-| `removeItem(id: string): void` | Calls `/item/remove` and deletes the Item row. The accounts and transactions in bank-feeds are kept. |
+| `removeItem(id: string): void` | Calls `/item/remove` and deletes the Item row. The accounts and transactions in bank-feeds are kept. When Plaid answers `ITEM_NOT_FOUND`, the Item row is deleted too. Any other error from Plaid is thrown and the row stays. |
 | `listItems(): PlaidItemSummary[]` | The linked banks, without access tokens: `id`, `vendorId`, `institution`, `status`, `lastSyncedAt`, `error`. |
 | `scheduleDailySync(): string` | Schedules `SyncAllItemsJob`, which schedules one `SyncItemJob` per linked bank. |
 | `verifyWebhook(body: Uint8Array, header: string \| undefined, now?: Date): void` | Throws unless the `Plaid-Verification` header is Plaid's signature over the body. |
@@ -113,6 +118,13 @@ All carry the `@server` build tag and are exported from
   new cursor are stored in one database transaction after the last page.
 - When Plaid answers `TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION`, the sync
   drops the pages it has read and requests them again from the stored cursor.
+- The database transaction that stores the pages locks the Item's row first
+  and compares the stored cursor with the cursor the sync started from. When
+  two syncs of one Item read the same pages, the second waits for the first,
+  finds a different cursor and stores nothing.
+- An error from Plaid while the sync reads the pages, or reads the accounts
+  of a bank that opened a new account, is stored in the Item's `error` and
+  thrown.
 
 ## Webhook
 
@@ -120,7 +132,9 @@ All carry the `@server` build tag and are exported from
 `Plaid-Verification` header is a JWT signed with ES256, the public key comes
 from `/webhook_verification_key/get`, the JWT is at most five minutes old, and
 its `request_body_sha256` equals the SHA-256 of the request body. A request
-that fails any of these checks gets a 401. A verified
+that fails any of these checks gets a 401. A fetched public key is used for
+one hour and then fetched again, so a key Plaid has expired is refused. A
+verified
 `SYNC_UPDATES_AVAILABLE` webhook schedules a `SyncItemJob` for the linked
 bank.
 
@@ -188,6 +202,17 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
 `<Link>` is built from `link-button` (the "Link a bank" button) and
 `item-list` (the linked banks), which an app can import on their own from
 `@elements/bank-feeds-plaid/templates/<name>`.
+
+`<Link>` draws its heading with `PageHeader` of `@elements/ui`, with
+`data.title` as the `<h1>` and the "Link a bank" button in the header's
+`actions` slot. Plaid Link draws its own frame over the page when the button
+is clicked. The linked banks are in a `TableFrame`. The package has no
+stylesheet.
+
+`<PlaidLinkButton>` takes two attributes for a page that draws the button in
+a header. `onError` is called with the reason a link failed, and with `""`
+when the person tries again. With `showError={false}` the template draws only
+the button, and the page draws the reason in its own `Alert`.
 
 ## The webhook route
 

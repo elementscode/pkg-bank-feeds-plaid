@@ -1,8 +1,8 @@
-import "./style.css";
+import { formatDay } from "@elements/bank-feeds/models";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { PlaidItemStatus, PlaidItemSummary, formatDay } from "../../models";
+import { PlaidItemStatus, PlaidItemSummary } from "../../models";
 
 /**
  * The linked banks as a table: the bank, whether its last sync worked, the
@@ -31,7 +31,7 @@ import { PlaidItemStatus, PlaidItemSummary, formatDay } from "../../models";
             <Badge e:if={item.status === PlaidItemStatus.Ok} variant="success">Syncing</Badge>
             <span e:else><Badge variant="danger">Stopped</Badge> {item.error ?? ""}</span>
           </TableCell>
-          <TableCell class="bank-feeds-plaid-muted">{formatDay(item.lastSyncedAt)}</TableCell>
+          <TableCell class="text-ink-soft tabular">{formatDay(item.lastSyncedAt)}</TableCell>
           <TableCell>
             <div class="cluster is-xs">
               <Button size="sm" onclick={() => onSync(item.id)}>Sync now</Button>

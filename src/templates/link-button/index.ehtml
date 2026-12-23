@@ -2,7 +2,6 @@ import { Alert } from "@elements/ui/alert";
 import { Button } from "@elements/ui/button";
 import type { LinkData } from "../../models";
 import { finishLink, newLinkToken } from "../../rpc";
-import { settle } from "../../settle";
 
 /* Plaid Link, loaded from Plaid with a script tag. It is not a dependency of the package. */
 const LINK_SCRIPT = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
@@ -41,20 +40,32 @@ function loadPlaidLink(): Promise<void> {
   });
 }
 
+/* The two functions the page passes to the button. */
+interface LinkHandlers {
+  onLinked: (data: LinkData) => void;
+  onError: (message: string) => void;
+}
+
+/* Keeps the reason a link failed, "" for none, and tells the page. */
+function setError(link: LinkState, handlers: LinkHandlers, message: string) {
+  link.error = message;
+  handlers.onError(message);
+}
+
 function onSuccess(
   link: LinkState,
   publicToken: string,
   metadata: PlaidSuccess,
-  onLinked: (data: LinkData) => void,
+  handlers: LinkHandlers,
 ) {
   try {
     const data = finishLink(publicToken, metadata?.institution?.name ?? "");
 
     localStorage.removeItem(TOKEN_KEY);
-    onLinked(data);
+    handlers.onLinked(data);
   }
   catch (err) {
-    link.error = (err as Error).message;
+    setError(link, handlers, (err as Error).message);
   }
 
   link.busy = false;
@@ -65,12 +76,12 @@ function onSuccess(
  * link started with and the address the bank returned to, which is how
  * Plaid finishes an OAuth link.
  */
-function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkData) => void) {
-  link.error = "";
+async function openLink(link: LinkState, returning: boolean, handlers: LinkHandlers) {
+  setError(link, handlers, "");
   link.busy = true;
 
   try {
-    settle(loadPlaidLink());
+    await loadPlaidLink();
 
     let token = returning ? localStorage.getItem(TOKEN_KEY) ?? "" : "";
 
@@ -81,12 +92,12 @@ function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkData
 
     const config: Record<string, unknown> = {
       token,
-      onSuccess: (publicToken: string, metadata: PlaidSuccess) => onSuccess(link, publicToken, metadata, onLinked),
+      onSuccess: (publicToken: string, metadata: PlaidSuccess) => onSuccess(link, publicToken, metadata, handlers),
       onExit: (err: PlaidExit | null) => {
         link.busy = false;
 
         if (err) {
-          link.error = err.display_message ?? err.error_message ?? "The link was not finished.";
+          setError(link, handlers, err.display_message ?? err.error_message ?? "The link was not finished.");
         }
       },
     };
@@ -98,14 +109,14 @@ function openLink(link: LinkState, returning: boolean, onLinked: (data: LinkData
     (window as any).Plaid.create(config).open();
   }
   catch (err) {
-    link.error = (err as Error).message;
+    setError(link, handlers, (err as Error).message);
     link.busy = false;
   }
 }
 
-function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkData) => void) {
+function onInsert(link: LinkState, returning: boolean, handlers: LinkHandlers) {
   if (returning) {
-    openLink(link, true, onLinked);
+    openLink(link, true, handlers);
   }
 }
 
@@ -115,22 +126,28 @@ function onInsert(link: LinkState, returning: boolean, onLinked: (data: LinkData
  * token goes to the server, which stores the bank, its accounts and the
  * first sync, and `onLinked` is called with the link page's new data. With
  * `returning`, the page a bank's OAuth sign in comes back to, Link opens
- * again by itself to finish.
+ * again by itself to finish. Plaid Link draws its own frame over the page,
+ * so the button can be anywhere on the page, such as a page header's
+ * actions. `onError` is called with the reason a link failed, and with ""
+ * when a new try starts. With `showError` false the template draws only
+ * the button, and the page draws the reason where it has room.
  */
 <PlaidLinkButton (
   returning: boolean = false,
   label: string = "Link a bank",
   onLinked: (data: LinkData) => void = () => {},
+  showError: boolean = true,
+  onError: (message: string) => void = () => {},
   private link: LinkState = {
     busy: false,
     error: "",
   },
 )>
-  <div class="stack is-md bank-feeds-plaid-link-button" oninsert={() => onInsert(link, returning, onLinked)}>
+  <div class="stack is-md bank-feeds-plaid-link-button" oninsert={() => onInsert(link, returning, { onLinked, onError })}>
     <div>
-      <Button variant="primary" loading={link.busy} onclick={() => openLink(link, false, onLinked)}>{label}</Button>
+      <Button variant="primary" loading={link.busy} onclick={() => openLink(link, false, { onLinked, onError })}>{label}</Button>
     </div>
 
-    <Alert e:if={link.error !== ""} variant="danger" title="The bank was not linked" description={link.error} />
+    <Alert e:if={showError && link.error !== ""} variant="danger" title="The bank was not linked" description={link.error} />
   </div>
 </PlaidLinkButton>

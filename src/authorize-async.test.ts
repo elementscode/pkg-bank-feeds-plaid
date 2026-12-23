@@ -1,4 +1,4 @@
-import { Request, Response, test, equal } from "@elements/app";
+import { ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { configure } from "./configure";
 import loadLink from "./pages/link";
 import loadReturn from "./pages/return";
@@ -13,8 +13,16 @@ const RES = {} as Response;
 
 const REFUSED = "refused after a wait";
 
-/* The message of the ForbiddenError the package throws when the hook does not return true. */
-const FORBIDDEN = "@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.";
+/** Whether the call throws a ForbiddenError, the error the package throws when the hook does not return true. */
+async function forbidden(call: () => unknown): Promise<boolean> {
+  try {
+    await call();
+  } catch (error) {
+    return error instanceof ForbiddenError;
+  }
+
+  return false;
+}
 
 /** The message of what the call throws, or "" when it throws nothing. */
 async function thrown(call: () => unknown): Promise<string> {
@@ -66,7 +74,7 @@ test("an async authorize hook", () => {
     // A hook written for the old rule, where only a throw refused, allows nothing.
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: (() => {}) as unknown as () => boolean });
 
-    equal(await thrown(() => loadLink(REQ, RES)), FORBIDDEN);
+    equal(await forbidden(() => loadLink(REQ, RES)), true);
   });
 
   test("an async hook that returns true allows", async () => {
@@ -90,6 +98,6 @@ test("an async authorize hook", () => {
       },
     });
 
-    equal(await thrown(() => loadLink(REQ, RES)), FORBIDDEN);
+    equal(await forbidden(() => loadLink(REQ, RES)), true);
   });
 });

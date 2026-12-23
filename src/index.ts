@@ -10,7 +10,6 @@ export {
   plaidAccountKind,
   plaidAmountCents,
   removeItem,
-  syncAllItems,
   syncItem,
 } from "./services";
 export { verifyWebhook } from "./webhook";

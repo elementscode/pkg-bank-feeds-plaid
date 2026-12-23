@@ -7,7 +7,7 @@ import {
   removeTransaction,
   upsertAccount,
 } from "@elements/bank-feeds";
-import { plaidHooks, plaidOptions } from "./configure";
+import { clientUserId, plaidOptions } from "./configure";
 import { PlaidItemStatus, PlaidItemSummary, SyncResult } from "./models";
 import {
   PlaidAccount,
@@ -19,13 +19,15 @@ import {
   publicTokenExchange,
   transactionsSync,
 } from "./plaid";
-import { settle } from "./settle";
 
 /* The vendor name of every transaction and account this package writes. */
 const VENDOR = "plaid";
 
 /* Plaid's error code when the transactions changed while their pages were being read. */
 const MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
+
+/* Plaid's error code when it no longer has the Item, such as one removed in Plaid's dashboard. */
+const ITEM_NOT_FOUND = "ITEM_NOT_FOUND";
 
 /* An Item with its access token. It stays on the server. */
 interface ItemRow {
@@ -130,11 +132,10 @@ export function findItemId(vendorId: string): string | null {
  */
 export function createLinkToken(): string {
   const options = plaidOptions();
-  const currentUserId = plaidHooks().currentUserId;
 
   return linkTokenCreate({
     clientName: options.clientName,
-    clientUserId: currentUserId ? settle(currentUserId()) : "owner",
+    clientUserId: clientUserId(),
     daysRequested: options.daysRequested,
     webhookUrl: options.webhookUrl,
     redirectUri: options.redirectUri,
@@ -335,16 +336,33 @@ function markFailed(id: string, err: unknown): void {
  *
  * The transactions and the new cursor are stored in one database
  * transaction, after every page is read, so a failure leaves the cursor
- * where it was and the next sync reads the same pages again.
+ * where it was and the next sync reads the same pages again. That
+ * transaction locks the Item's row first. When two syncs of one Item read
+ * the same pages, the second waits for the first, finds the cursor moved,
+ * and stores nothing, because the first stored those pages.
  *
  * @server
  */
 export function syncItem(id: string): SyncResult {
   const item = findItem(id);
+  const accountIds = new Map<string, string>();
+
+  for (const account of listAccounts()) {
+    if (account.vendor === VENDOR && account.vendorId !== null) {
+      accountIds.set(account.vendorId, account.id);
+    }
+  }
+
   let set: PageSet;
+  let atPlaid: PlaidAccount[] = [];
 
   try {
     set = readPages(item);
+
+    /* An account opened at the bank after the link is not stored yet. */
+    if ([...set.added, ...set.modified].some((transaction) => !accountIds.has(transaction.account_id))) {
+      atPlaid = accountsGet(item.accessToken).accounts;
+    }
   }
   catch (err) {
     markFailed(id, err);
@@ -363,25 +381,26 @@ export function syncItem(id: string): SyncResult {
   };
 
   const transactions = [...set.added, ...set.modified];
-  const accountIds = new Map<string, string>();
-
-  for (const account of listAccounts()) {
-    if (account.vendor === VENDOR && account.vendorId !== null) {
-      accountIds.set(account.vendorId, account.id);
-    }
-  }
-
-  /* An account opened at the bank after the link is not stored yet. */
-  if (transactions.some((transaction) => !accountIds.has(transaction.account_id))) {
-    const atPlaid = accountsGet(item.accessToken).accounts;
-    const fresh = db.tx(() => upsertAccounts(id, atPlaid, institutions().get(id) ?? null));
-
-    for (const [plaidId, accountId] of fresh) {
-      accountIds.set(plaidId, accountId);
-    }
-  }
 
   db.tx(() => {
+    const locked = db.query<{ cursor: string | null }>`
+      select cursor
+      from bankFeedsPlaid.items
+      where id = ${id}
+      for update
+    `.firstOrThrow("No linked bank has that id.");
+
+    /* Another sync stored these pages while this one was reading them. */
+    if (locked.cursor !== item.cursor) {
+      return;
+    }
+
+    if (atPlaid.length > 0) {
+      for (const [plaidId, accountId] of upsertAccounts(id, atPlaid, institutions().get(id) ?? null)) {
+        accountIds.set(plaidId, accountId);
+      }
+    }
+
     for (const transactionId of set.removed) {
       result.removed += removeTransaction(VENDOR, transactionId);
     }
@@ -477,42 +496,25 @@ export function linkItem(publicToken: string, institutionName: string = ""): str
 }
 
 /**
- * Syncs every linked bank and returns what each sync did, by linked bank
- * id. A bank whose sync fails is marked with the error and the others
- * still sync.
- *
- * @server
- */
-export function syncAllItems(): Record<string, SyncResult | null> {
-  const results: Record<string, SyncResult | null> = {};
-
-  for (const item of listItems()) {
-    try {
-      results[item.id] = syncItem(item.id);
-    }
-    catch (err) {
-      if (!(err instanceof PlaidError)) {
-        throw err;
-      }
-
-      results[item.id] = null;
-    }
-  }
-
-  return results;
-}
-
-/**
  * Unlinks a bank: tells Plaid to remove the Item, which ends its access
  * token, and deletes the stored Item. The accounts and transactions in
- * bank-feeds are kept.
+ * bank-feeds are kept. When Plaid answers that it no longer has the Item,
+ * the stored Item is deleted too, because there is nothing left to remove
+ * at Plaid.
  *
  * @server
  */
 export function removeItem(id: string): void {
   const item = findItem(id);
 
-  itemRemove(item.accessToken);
+  try {
+    itemRemove(item.accessToken);
+  }
+  catch (err) {
+    if (!(err instanceof PlaidError) || err.code !== ITEM_NOT_FOUND) {
+      throw err;
+    }
+  }
 
   db.query`
     delete from bankFeedsPlaid.items

@@ -1,6 +1,5 @@
 import { ForbiddenError } from "@elements/app";
 import { BankFeedsPlaidAction, PlaidEnvironment } from "./models";
-import { settle } from "./settle";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.bankFeedsPlaid`.
@@ -43,10 +42,10 @@ export interface BankFeedsPlaidOptions {
 export interface BankFeedsPlaidHooks {
   /**
    * Decides whether the current session may take the action. It returns
-   * `true` to allow. Any other answer refuses, and so does a throw. Every page and every `@rpc` function of the package calls it
-   * first with the action the function performs. With no `authorize`
-   * passed, they refuse. The webhook route does not call it: it checks
-   * Plaid's signature.
+   * `true` to allow. Any other answer refuses, and so does a throw. Every
+   * page and every `@rpc` function of the package calls it first with the
+   * action the function performs. With no `authorize` passed, they refuse.
+   * The webhook route does not call it: it checks Plaid's signature.
    */
   authorize?: (action: BankFeedsPlaidAction) => boolean | Promise<boolean>;
 
@@ -110,21 +109,51 @@ export function plaidOptions(): ResolvedOptions {
   return options;
 }
 
+/**
+ * Throws a ForbiddenError unless the app's `authorize` hook returns `true`
+ * for the action. No hook, `false`, no return value and any other value all
+ * refuse, and an error the hook throws passes through unchanged. The hook's
+ * answer is waited for, so a hook that reads the user's roles from the
+ * database refuses before anything is loaded or written. The build sends
+ * each call to authorizeAsync and awaits it.
+ *
+ * @server
+ * @redirect to=authorizeAsync
+ */
+export function authorize(action: BankFeedsPlaidAction): void {
+  throw new Error("@elements/bank-feeds-plaid: authorize() is called through authorizeAsync().");
+}
+
 /** @server */
-export function plaidHooks(): BankFeedsPlaidHooks {
-  return hooks;
+export async function authorizeAsync(action: BankFeedsPlaidAction): Promise<void> {
+  if (!hooks.authorize) {
+    throw new ForbiddenError(
+      "@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure().",
+    );
+  }
+
+  if ((await hooks.authorize(action)) !== true) {
+    throw new ForbiddenError();
+  }
 }
 
 /**
- * Throws unless the app's `authorize` hook returns `true` for the action.
- * No hook, `false`, no return value and any other value all refuse. The hook's answer is waited for, so a hook that reads
- * the user's roles from the database refuses before anything is loaded or
- * written.
+ * The id sent to Plaid as `client_user_id`: what the app's `currentUserId`
+ * hook returns, or "owner" when the app passed no hook. The build sends
+ * each call to clientUserIdAsync and awaits it.
  *
  * @server
+ * @redirect to=clientUserIdAsync
  */
-export function authorize(action: BankFeedsPlaidAction): void {
-  if (settle(hooks.authorize?.(action)) !== true) {
-    throw new ForbiddenError("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
+export function clientUserId(): string {
+  throw new Error("@elements/bank-feeds-plaid: clientUserId() is called through clientUserIdAsync().");
+}
+
+/** @server */
+export async function clientUserIdAsync(): Promise<string> {
+  if (!hooks.currentUserId) {
+    return "owner";
   }
+
+  return await hooks.currentUserId();
 }

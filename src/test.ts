@@ -611,6 +611,9 @@ test("bank feeds plaid", () => {
     const body = Buffer.from('{\n  "webhook_type": "TRANSACTIONS",\n  "webhook_code": "SYNC_UPDATES_AVAILABLE"\n}');
     let keyCalls = 0;
 
+    /* The key id is new on each run, because verifyWebhook keeps a fetched key by its id. */
+    const kid = `kid-${Date.now()}`;
+
     setPlaidTransport((path, request) => {
       keyCalls++;
 
@@ -618,7 +621,7 @@ test("bank feeds plaid", () => {
         throw new Error(`Unexpected call to ${path}.`);
       }
 
-      const expired = request.key_id === "kid-expired" ? 1766000000 : null;
+      const expired = String(request.key_id).endsWith("-expired") ? 1766000000 : null;
 
       return { key: { ...jwk, alg: "ES256", kid: request.key_id, use: "sig", created_at: 1765000000, expired_at: expired } };
     });
@@ -637,23 +640,111 @@ test("bank feeds plaid", () => {
 
     const iat = now.getTime() / 1000 - 30;
 
-    verifyWebhook(body, jwt("kid-1", iat, body), now);
-    verifyWebhook(body, jwt("kid-1", iat, body), now);
+    verifyWebhook(body, jwt(kid, iat, body), now);
+    verifyWebhook(body, jwt(kid, iat, body), now);
 
     /* The key is read from Plaid once and kept. */
     equal(keyCalls, 1);
 
     throws(() => verifyWebhook(body, undefined, now));
-    throws(() => verifyWebhook(Buffer.from("{}"), jwt("kid-1", iat, body), now));
-    throws(() => verifyWebhook(body, jwt("kid-1", iat - 600, body), now));
-    throws(() => verifyWebhook(body, jwt("kid-1", iat, body, "HS256"), now));
-    throws(() => verifyWebhook(body, jwt("kid-expired", iat, body), now));
+    throws(() => verifyWebhook(Buffer.from("{}"), jwt(kid, iat, body), now));
+    throws(() => verifyWebhook(body, jwt(kid, iat - 600, body), now));
+    throws(() => verifyWebhook(body, jwt(kid, iat, body, "HS256"), now));
+    throws(() => verifyWebhook(body, jwt(`${kid}-expired`, iat, body), now));
 
-    const forged = jwt("kid-1", iat, body).split(".");
+    const forged = jwt(kid, iat, body).split(".");
 
     forged[1] = part({ iat, request_body_sha256: createHash("sha256").update("{}").digest("hex") });
 
     throws(() => verifyWebhook(Buffer.from("{}"), forged.join("."), now));
+
+    /* A key fetched more than an hour ago is read from Plaid again, so a key Plaid expired since is refused. */
+    const later = new Date(now.getTime() + 2 * 60 * 60_000);
+    const before = keyCalls;
+
+    verifyWebhook(body, jwt(kid, later.getTime() / 1000 - 30, body), later);
+    equal(keyCalls, before + 1);
+  });
+
+  test("unlinking a bank Plaid no longer has deletes the stored item", () => {
+    plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+
+    setPlaidTransport((path) => {
+      throw new PlaidError(path, 400, "INVALID_INPUT", "ITEM_NOT_FOUND", "The Item you requested cannot be found.");
+    });
+
+    removeItem(id);
+
+    equal(listItems().length, 0);
+    equal(amounts(), [-1000]);
+  });
+
+  test("unlinking keeps the stored item when Plaid fails for another reason", () => {
+    plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+
+    setPlaidTransport((path) => {
+      throw new PlaidError(path, 500, "API_ERROR", "INTERNAL_SERVER_ERROR", "An unexpected error occurred.");
+    });
+
+    throws(() => removeItem(id));
+    equal(listItems().length, 1);
+  });
+
+  test("a sync whose pages another sync stored while it was reading them stores nothing", () => {
+    plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test");
+
+    /* While this sync reads its page, another sync of the same bank finishes and moves the cursor. */
+    setPlaidTransport((path) => {
+      if (path !== "/transactions/sync") {
+        throw new Error(`Unexpected call to ${path}.`);
+      }
+
+      db.query`
+        update bankFeedsPlaid.items
+        set cursor = 'c2'
+        where id = ${id}
+      `;
+
+      return page({ added: [transaction("t2", 20)], next_cursor: "c2" });
+    });
+
+    const result = syncItem(id);
+
+    equal([result.added, result.pages], [0, 1]);
+    equal(amounts(), [-1000]);
+  });
+
+  test("a failed read of the bank's accounts during a sync is recorded on the item", () => {
+    plaid([page({})]);
+
+    const id = linkItem("public-sandbox-test");
+
+    setPlaidTransport((path) => {
+      if (path === "/transactions/sync") {
+        return page({ added: [transaction("t9", 10, { account_id: "acc-new" })], next_cursor: "c1" });
+      }
+
+      throw new PlaidError(path, 400, "ITEM_ERROR", "ITEM_LOGIN_REQUIRED", "The login details of this item have changed.");
+    });
+
+    let code = "";
+
+    /* The call is not wrapped in throws(), which undoes what the call wrote. */
+    try {
+      syncItem(id);
+    }
+    catch (err) {
+      code = (err as PlaidError).code;
+    }
+
+    equal(code, "ITEM_LOGIN_REQUIRED");
+    equal(listItems()[0].status, PlaidItemStatus.Error);
   });
 
   test("SYNC_UPDATES_AVAILABLE for a linked bank schedules its sync job", () => {
