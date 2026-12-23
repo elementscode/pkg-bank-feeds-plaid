@@ -56,7 +56,7 @@ function onLinked(state: LinkState, fresh: LinkData, returning: boolean) {
   <div class="stack is-xl bank-feeds-plaid-link">
     <header class="stack is-xs">
       <p class="eyebrow">Bank</p>
-      <h1>Linked banks</h1>
+      <h1>{data.returning ? "Linked banks" : data.title}</h1>
       <p e:if={data.returning}>Finishing the link with your bank.</p>
     </header>
 
