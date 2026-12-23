@@ -1,17 +1,19 @@
-import { authorize } from "./configure";
+import { authorize, linkUrls } from "./configure";
 import { BankFeedsPlaidAction } from "./models";
 import { LinkData, linkData } from "./pages/link";
 import { createLinkToken, linkItem, removeItem, syncItem } from "./services";
 
 /**
- * A link token for Plaid Link in the browser.
+ * A link token for Plaid Link in the browser. The webhook address and the
+ * OAuth return address come from the app's `linkUrls` hook, on the server,
+ * so the browser never names an address Plaid is given.
  *
  * @rpc
  */
 export function newLinkToken(): string {
   authorize(BankFeedsPlaidAction.Link);
 
-  return createLinkToken();
+  return createLinkToken(linkUrls());
 }
 
 /**

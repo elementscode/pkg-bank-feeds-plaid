@@ -1,12 +1,21 @@
-import type { ReturnData } from "./index";
-import { Link } from "../link/template";
+import type { ReturnData, ReturnLinks } from "./index";
+import { LinkedBanks } from "../../templates/linked-banks";
+
+/* After the link is finished, the browser goes to the app's link page. */
+function onLinked(links: ReturnLinks) {
+  window.location.href = links.link;
+}
 
 /**
- * The page a bank's OAuth sign in comes back to. It is the link page with
- * `data.returning` true, so the "Link a bank" button opens Plaid Link again
- * at once with the returned address, and the browser goes to the link page
- * when the link is finished. `data` is what the page's `load` returns.
+ * The page a bank's OAuth sign in comes back to. It draws the linked banks
+ * with `data.returning` true, so the "Link a bank" button opens Plaid Link
+ * again at once with the returned address, and the browser goes to
+ * `links.link`, the app's link page, when the link is finished. `data` is
+ * what the page's `load` returns.
  */
-<Return (data: ReturnData)>
-  <Link {data} />
+<Return (
+  data: ReturnData,
+  links: ReturnLinks,
+)>
+  <LinkedBanks {data} onLinked={() => onLinked(links)} />
 </Return>

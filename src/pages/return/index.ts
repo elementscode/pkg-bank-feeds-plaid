@@ -3,6 +3,12 @@ import { authorize } from "../../configure";
 import { BankFeedsPlaidAction } from "../../models";
 import { LinkData, linkData } from "../link";
 
+/** The links of the return page, which the app passes to its template. */
+export interface ReturnLinks {
+  /** The link page. The browser goes there when the link is finished. */
+  link: string;
+}
+
 /** What the return page draws: the link page's data, with `returning` true. */
 export type ReturnData = LinkData;
 

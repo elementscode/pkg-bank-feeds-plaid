@@ -247,13 +247,11 @@ test("bank feeds plaid", () => {
     equal(plaidAmountCents(0), 0);
   });
 
-  test("the link token asks for transactions, the days of history, the webhook and the return address", () => {
+  test("the link token asks for transactions, the days of history, and the two addresses it is given", () => {
     configure({
       clientId: "client",
       secret: "secret",
       environment: "sandbox",
-      appUrl: "https://books.example.com/",
-      redirectUri: "https://books.example.com/bank/plaid/return",
       clientName: "Books",
     }, {
       currentUserId: () => "user-7",
@@ -261,7 +259,12 @@ test("bank feeds plaid", () => {
 
     const calls = plaid([]);
 
-    equal(createLinkToken(), "link-sandbox-test");
+    const token = createLinkToken({
+      webhookUrl: "https://books.example.com/t-plaid/webhook",
+      returnUrl: "https://books.example.com/t-plaid/return",
+    });
+
+    equal(token, "link-sandbox-test");
     equal(calls[0].path, "/link/token/create");
     equal(calls[0].body, {
       client_name: "Books",
@@ -270,9 +273,39 @@ test("bank feeds plaid", () => {
       user: { client_user_id: "user-7" },
       products: ["transactions"],
       transactions: { days_requested: 730 },
-      webhook: "https://books.example.com/bank/plaid/webhook",
-      redirect_uri: "https://books.example.com/bank/plaid/return",
+      webhook: "https://books.example.com/t-plaid/webhook",
+      redirect_uri: "https://books.example.com/t-plaid/return",
     });
+
+    /* With no address given, Plaid is sent neither. */
+    createLinkToken({});
+
+    equal("webhook" in calls[1].body, false);
+    equal("redirect_uri" in calls[1].body, false);
+  });
+
+  test("the link button's token carries the addresses of the app's linkUrls hook, and none without the hook", () => {
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {
+      authorize: () => true,
+      linkUrls: async () => {
+        return {
+          webhookUrl: "https://books.example.com/t-plaid/webhook",
+          returnUrl: "https://books.example.com/t-plaid/return",
+        };
+      },
+    });
+
+    const calls = plaid([]);
+
+    equal(newLinkToken(), "link-sandbox-test");
+    equal(calls[0].body.webhook, "https://books.example.com/t-plaid/webhook");
+    equal(calls[0].body.redirect_uri, "https://books.example.com/t-plaid/return");
+
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
+    newLinkToken();
+
+    equal("webhook" in calls[1].body, false);
+    equal("redirect_uri" in calls[1].body, false);
   });
 
   test("linking stores the bank, its accounts in bank-feeds and the first sync", () => {
@@ -774,7 +807,7 @@ test("bank feeds plaid", () => {
       loadLink(request, response);
     });
 
-    configure({ clientId: "client", secret: "secret", environment: "sandbox", path: "/money/plaid" }, {
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {
       authorize: () => true,
     });
 
@@ -784,8 +817,25 @@ test("bank feeds plaid", () => {
     equal(html.includes("Link a bank"), true);
     equal(html.includes("access-sandbox-test"), false);
     equal(loadReturn(request, response).returning, true);
-    equal(loadReturn(request, response).path, "/money/plaid");
-    equal(new Return({ data: loadReturn(request, response) }).toHtml().includes("Finishing the link with your bank."), true);
+
+    const returned = new Return({ data: loadReturn(request, response), links: { link: "/t-link" } }).toHtml();
+
+    equal(returned.includes("Finishing the link with your bank."), true);
+  });
+
+  test("neither page renders a link: the return page's one link is where its handler goes", () => {
+    plaid([page({})]);
+    linkItem("public-sandbox-test", "Test Bank");
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
+
+    const request = { params: {} } as unknown as Request;
+    const link = new Link({ data: loadLink(request, response) }).toHtml();
+    const returned = new Return({ data: loadReturn(request, response), links: { link: "/t-link" } }).toHtml();
+
+    /* The value of every href and action attribute of the two pages. */
+    const targets = [...`${link}${returned}`.matchAll(/\s(?:href|action)=(['"])(.*?)\1/g)].map((each) => each[2]);
+
+    equal(targets, []);
   });
 
   test("a hook that takes no argument is accepted and allows every action", () => {

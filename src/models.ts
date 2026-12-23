@@ -13,6 +13,26 @@ export enum BankFeedsPlaidAction {
 export type PlaidEnvironment = "sandbox" | "production";
 
 /**
+ * The two addresses of the app that Plaid is given with a link token. The
+ * app builds each from `getAppUrl()` and its own route.
+ */
+export interface PlaidLinkUrls {
+  /**
+   * The address Plaid posts webhooks to: the app's URL, the path the app
+   * mounted the package's router at, and "/webhook". Left out, Plaid posts
+   * no webhook for the bank.
+   */
+  webhookUrl?: string;
+
+  /**
+   * The address a bank's OAuth sign in returns to: the app's URL and the
+   * path of its return page. It must be listed in the Plaid dashboard. Left
+   * out, none is sent.
+   */
+  returnUrl?: string;
+}
+
+/**
  * Whether a linked bank's last call to Plaid worked. It is not stored: it is
  * read from the Item's error.
  */

@@ -1,5 +1,5 @@
 import { ForbiddenError } from "@elements/app";
-import { BankFeedsPlaidAction, PlaidEnvironment } from "./models";
+import { BankFeedsPlaidAction, PlaidEnvironment, PlaidLinkUrls } from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.bankFeedsPlaid`.
@@ -13,21 +13,6 @@ export interface BankFeedsPlaidOptions {
 
   /** Which Plaid the keys belong to. `configure` throws on any other value. */
   environment: PlaidEnvironment;
-
-  /** The path the app routes the link page at, and mounts `router` under. */
-  path?: string;
-
-  /** The app's public address, "https://books.example.com". The webhook address is made from it. */
-  appUrl?: string;
-
-  /** The address Plaid posts webhooks to. Left out, it is `appUrl` + `path` + "/webhook" when `appUrl` is set. */
-  webhookUrl?: string;
-
-  /**
-   * The address a bank's OAuth sign in returns to: `appUrl` + `path` +
-   * "/return". It must be listed in the Plaid dashboard. Sent only when set.
-   */
-  redirectUri?: string;
 
   /** Days of history asked for when a bank is linked. It cannot be raised later without linking again. */
   daysRequested?: number;
@@ -51,16 +36,21 @@ export interface BankFeedsPlaidHooks {
 
   /** A stable id for the current user, sent to Plaid as `client_user_id`. Left out, "owner" is sent. */
   currentUserId?: () => string | Promise<string>;
+
+  /**
+   * The two addresses Plaid is given when the "Link a bank" button asks for
+   * a link token: where Plaid posts webhooks, and where a bank's OAuth sign
+   * in returns to. The app builds each from `getAppUrl()` and its own
+   * route, because only the app knows where it mounted the router and
+   * routed the return page. Left out, neither address is sent.
+   */
+  linkUrls?: () => PlaidLinkUrls | Promise<PlaidLinkUrls>;
 }
 
 export interface ResolvedOptions {
   clientId: string;
   secret: string;
   environment: PlaidEnvironment;
-  path: string;
-  appUrl: string;
-  webhookUrl: string;
-  redirectUri: string;
   daysRequested: number;
   clientName: string;
 }
@@ -69,10 +59,6 @@ const DEFAULTS: ResolvedOptions = {
   clientId: "",
   secret: "",
   environment: "sandbox",
-  path: "/bank/plaid",
-  appUrl: "",
-  webhookUrl: "",
-  redirectUri: "",
   daysRequested: 730,
   clientName: "Elements",
 };
@@ -94,13 +80,7 @@ export function configure(opts?: BankFeedsPlaidOptions, fns?: BankFeedsPlaidHook
     throw new Error(`@elements/bank-feeds-plaid: the environment option is "sandbox" or "production", not "${environment}".`);
   }
 
-  const merged: ResolvedOptions = { ...DEFAULTS, ...opts, environment };
-
-  if (merged.webhookUrl === "" && merged.appUrl !== "") {
-    merged.webhookUrl = `${merged.appUrl.replace(/\/$/, "")}${merged.path}/webhook`;
-  }
-
-  options = merged;
+  options = { ...DEFAULTS, ...opts, environment };
   hooks = { ...fns };
 }
 
@@ -156,4 +136,25 @@ export async function clientUserIdAsync(): Promise<string> {
   }
 
   return await hooks.currentUserId();
+}
+
+/**
+ * The webhook address and the OAuth return address from the app's
+ * `linkUrls` hook, or neither when the app passed no hook. The build sends
+ * each call to linkUrlsAsync and awaits it.
+ *
+ * @server
+ * @redirect to=linkUrlsAsync
+ */
+export function linkUrls(): PlaidLinkUrls {
+  throw new Error("@elements/bank-feeds-plaid: linkUrls() is called through linkUrlsAsync().");
+}
+
+/** @server */
+export async function linkUrlsAsync(): Promise<PlaidLinkUrls> {
+  if (!hooks.linkUrls) {
+    return {};
+  }
+
+  return await hooks.linkUrls();
 }

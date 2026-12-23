@@ -1,5 +1,5 @@
 import { Request, Response } from "@elements/app";
-import { authorize, plaidOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { BankFeedsPlaidAction, PlaidItemSummary } from "../../models";
 import { listItems } from "../../services";
 
@@ -7,9 +7,6 @@ import { listItems } from "../../services";
 export interface LinkData {
   /** The page's title, for the app's <title>. */
   title: string;
-
-  /** Where the app routes the link page. The return page goes back to it after a link. */
-  path: string;
   items: PlaidItemSummary[];
 
   /** True on the page Plaid returns to after a bank's OAuth sign in. */
@@ -25,7 +22,6 @@ export interface LinkData {
 export function linkData(returning: boolean = false): LinkData {
   return {
     title: returning ? "Finishing the link" : "Linked banks",
-    path: plaidOptions().path,
     items: listItems(),
     returning,
   };

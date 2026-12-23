@@ -1,91 +1,11 @@
-import { Alert } from "@elements/ui/alert";
-import { PageHeader } from "@elements/ui/page-header";
-import { TableFrame } from "@elements/ui/table-frame";
-import { PlaidItemSummary } from "../../models";
-import { syncItemNow, unlinkItem } from "../../rpc";
 import type { LinkData } from "./index";
-import { ItemList } from "../../templates/item-list";
-import { PlaidLinkButton } from "../../templates/link-button";
-
-interface LinkState {
-  items: PlaidItemSummary[];
-
-  /** Why a sync or an unlink failed, or "". */
-  error: string;
-
-  /** Why a link failed, from the "Link a bank" button, or "". */
-  linkError: string;
-}
-
-function onSync(state: LinkState, id: string) {
-  state.error = "";
-
-  try {
-    state.items = syncItemNow(id).items;
-  }
-  catch (err) {
-    state.error = (err as Error).message;
-  }
-}
-
-function onUnlink(state: LinkState, id: string) {
-  state.error = "";
-
-  try {
-    state.items = unlinkItem(id).items;
-  }
-  catch (err) {
-    state.error = (err as Error).message;
-  }
-}
-
-/* After a link that finished on the OAuth return page, go to the link page. */
-function onLinked(state: LinkState, fresh: LinkData, returning: boolean) {
-  state.items = fresh.items;
-
-  if (returning) {
-    window.location.href = fresh.path;
-  }
-}
+import { LinkedBanks } from "../../templates/linked-banks";
 
 /**
  * The whole link page: the linked banks with their sync state, and the
  * "Link a bank" button in the page's header. `data` is what the page's
- * `load` returns. The return page draws this template too, with
- * `data.returning` true.
+ * `load` returns. The page links to no other page, so it takes no links.
  */
-<Link (
-  data: LinkData,
-  private state: LinkState = {
-    items: data.items,
-    error: "",
-    linkError: "",
-  },
-)>
-  <div class="stack is-xl bank-feeds-plaid-link">
-    <PageHeader
-      label="Bank"
-      title={data.returning ? "Linked banks" : data.title}
-      description={data.returning ? "Finishing the link with your bank." : ""}
-    >
-      <PlaidLinkButton
-        slot="actions"
-        returning={data.returning}
-        showError={false}
-        onError={(message) => state.linkError = message}
-        onLinked={(fresh) => onLinked(state, fresh, data.returning)}
-      />
-    </PageHeader>
-
-    <Alert e:if={state.linkError !== ""} variant="danger" title="The bank was not linked" description={state.linkError} />
-    <Alert e:if={state.error !== ""} variant="danger" title="That did not work" description={state.error} />
-
-    <TableFrame total={state.items.length === 0 ? 0 : undefined} emptyTitle="No bank is linked yet">
-      <ItemList
-        items={state.items}
-        onSync={(id) => onSync(state, id)}
-        onUnlink={(id) => onUnlink(state, id)}
-      />
-    </TableFrame>
-  </div>
+<Link (data: LinkData)>
+  <LinkedBanks {data} />
 </Link>

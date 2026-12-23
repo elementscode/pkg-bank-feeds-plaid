@@ -8,7 +8,7 @@ import {
   upsertAccount,
 } from "@elements/bank-feeds";
 import { clientUserId, plaidOptions } from "./configure";
-import { PlaidItemStatus, PlaidItemSummary, SyncResult } from "./models";
+import { PlaidItemStatus, PlaidItemSummary, PlaidLinkUrls, SyncResult } from "./models";
 import {
   PlaidAccount,
   PlaidError,
@@ -125,20 +125,21 @@ export function findItemId(vendorId: string): string | null {
 
 /**
  * A link token for Plaid Link, asking for transactions and
- * `daysRequested` days of history, with the webhook address and the OAuth
- * return address when they are set.
+ * `daysRequested` days of history. `urls` holds the webhook address and
+ * the OAuth return address, which the caller built from the app's URL and
+ * the app's routes. Each is sent to Plaid only when it is given.
  *
  * @server
  */
-export function createLinkToken(): string {
+export function createLinkToken(urls: PlaidLinkUrls): string {
   const options = plaidOptions();
 
   return linkTokenCreate({
     clientName: options.clientName,
     clientUserId: clientUserId(),
     daysRequested: options.daysRequested,
-    webhookUrl: options.webhookUrl,
-    redirectUri: options.redirectUri,
+    webhookUrl: urls.webhookUrl ?? "",
+    redirectUri: urls.returnUrl ?? "",
   });
 }
 

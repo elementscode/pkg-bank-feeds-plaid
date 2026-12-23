@@ -25,13 +25,9 @@ first, from the "Integration" section of its README.
 
 ```jsoc config.jsoc
 bankFeedsPlaid: {
-  path: "/b/bank/plaid",
   clientId: env("PLAID_CLIENT_ID", ""),
   secret: env("PLAID_SECRET", ""),
   environment: env("PLAID_ENV", "sandbox"),
-  appUrl: env("APP_URL", "http://localhost:4000"),
-  webhookUrl: env("PLAID_WEBHOOK_URL", ""),
-  redirectUri: env("PLAID_REDIRECT_URI", ""),
   daysRequested: 730,
   clientName: "SaaS Business",
 },
@@ -46,14 +42,14 @@ dashboard in `config/env/development.env` as `PLAID_CLIENT_ID` and
 `PLAID_SECRET`, and leave `PLAID_ENV` as `sandbox`. Plaid's sandbox links
 test banks that Plaid makes up.
 
-Production needs `PLAID_CLIENT_ID`, the production secret as `PLAID_SECRET`,
-`PLAID_ENV=production` and `APP_URL`, the app's public address, set in the
-deploy machine's environment. Plaid posts its webhooks to `webhookUrl`, which
-is `appUrl` + `path` + `/webhook` when the key is empty. `redirectUri` is the
-address a bank's OAuth sign in returns to, `appUrl` + `path` + `/return`. Set
-it for a bank that signs in with OAuth, and list the same address in the
-Plaid dashboard. `daysRequested` is the days of history asked for when a
-bank is linked, and `clientName` is the app name Plaid Link shows.
+Production needs `PLAID_CLIENT_ID`, the production secret as `PLAID_SECRET`
+and `PLAID_ENV=production`, set in the deploy machine's environment.
+`daysRequested` is the days of history asked for when a bank is linked, and
+`clientName` is the app name Plaid Link shows.
+
+No key holds a path or an address. The app's `index.ts` decides where the
+two pages and the webhook are, and the app's `linkUrls` hook, in "Setup"
+below, gives Plaid the webhook address and the OAuth return address.
 
 ### Setup
 
@@ -65,9 +61,10 @@ other value when the app starts.
 
 ```ts setup/packages.ts
 import config from "#config";
+import { getAppUrl, isDeployMachine } from "@elements/app";
 import * as auth from "@elements/auth";
 import * as bankFeedsPlaid from "@elements/bank-feeds-plaid";
-import type { BankFeedsPlaidOptions } from "@elements/bank-feeds-plaid";
+import type { BankFeedsPlaidOptions, PlaidLinkUrls } from "@elements/bank-feeds-plaid";
 import { authorizeBankFeedsPlaid } from "#app/shared/guard";
 
 /* The id of the signed-in user, or null for nobody. Several packages ask. */
@@ -75,18 +72,41 @@ function currentUserId(): string | null {
   return auth.currentUser()?.id ?? null;
 }
 
+/*
+ * The two addresses Plaid is given with a link token: the app's URL and the
+ * paths index.ts gives the webhook and the return page. On a local machine
+ * Plaid is given neither, because it cannot post to the machine and refuses
+ * a return address that is not listed in its dashboard.
+ */
+function plaidLinkUrls(): PlaidLinkUrls {
+  if (!isDeployMachine()) {
+    return {};
+  }
+
+  return {
+    webhookUrl: `${getAppUrl()}/b/bank/plaid/webhook`,
+    returnUrl: `${getAppUrl()}/b/bank/plaid/return`,
+  };
+}
+
 bankFeedsPlaid.configure(config.bankFeedsPlaid as BankFeedsPlaidOptions, {
   authorize: authorizeBankFeedsPlaid,
   currentUserId: () => currentUserId() ?? "owner",
+  linkUrls: plaidLinkUrls,
 });
 ```
 
+The package calls `linkUrls` on the server each time the "Link a bank"
+button asks for a link token. `returnUrl` is the address a bank's OAuth
+sign in returns to. List the same address in the Plaid dashboard.
+
 ### Routes
 
-The package has two pages and one router. The app routes the link page at
-the `path` key and the return page at `path` + `/return`, then mounts the
-router under `path`. The router has one route, `POST /webhook`, which Plaid
-posts to.
+The package has two pages and one router. The app routes the link page and
+the return page at paths of its own choice, and mounts the router at any
+path. The router has one route relative to that path, `POST /webhook`,
+which Plaid posts to. The two addresses of the `linkUrls` hook in "Setup"
+are the return page's route and the router's path with `/webhook`.
 
 ```ts index.ts
 import * as bankFeedsPlaid from "@elements/bank-feeds-plaid";
@@ -117,10 +137,11 @@ Each of the two pages is a wrapper page of the app: a folder with two
 files. `index.ts` calls the package's `load(req, res)`, and `template.ehtml`
 holds `<html>`, the app's layout and the package's template. The link page
 of the `saas` scaffold is below, with the title the app's menu gives the page.
-The return page differs only in the page's name: it imports
-`@elements/bank-feeds-plaid/pages/return`, and its template is `Return` with
-the data type `ReturnData`. `shellFor`, `Shell`, `SiteLayout`, the favicon
-and `style.css` are the app's own files.
+The return page imports `@elements/bank-feeds-plaid/pages/return`, and its
+template is `Return` with the data type `ReturnData`. `Return` also takes
+`links`, with the path of the link page, where the browser goes when the
+link is finished. `shellFor`, `Shell`, `SiteLayout`, the favicon and
+`style.css` are the app's own files.
 
 ```ts app/pages/bank/link/index.ts
 import { Request, Response } from "@elements/app";
@@ -161,6 +182,15 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
   </body>
 </html>
 ```
+
+The return page's template passes the link page's path:
+
+```ehtml app/pages/bank/return/template.ehtml
+<Return {data} links={{ link: "/b/bank/plaid" }} />
+```
+
+`links` is required, so a return page that leaves it out does not compile.
+The link page links to no other page and takes no `links`.
 
 ### Menu
 
@@ -256,10 +286,6 @@ configure(opts?: BankFeedsPlaidOptions, hooks?: BankFeedsPlaidHooks): void
 | `clientId` | `string` | `""` | The Plaid client id. A call to Plaid throws while it is empty. |
 | `secret` | `string` | `""` | The Plaid secret for the environment. A call to Plaid throws while it is empty. |
 | `environment` | `"sandbox" \| "production"` | `"sandbox"` | Calls go to `https://<environment>.plaid.com`. |
-| `path` | `string` | `"/bank/plaid"` | The path the app routes the link page at, and mounts the router under. |
-| `appUrl` | `string` | none | The app's public address. The webhook address is made from it. |
-| `webhookUrl` | `string` | `appUrl` + `path` + `/webhook` | The address Plaid posts webhooks to. |
-| `redirectUri` | `string` | none | The address a bank's OAuth sign in returns to, `appUrl` + `path` + `/return`. It must be listed in the Plaid dashboard. It is sent to Plaid only when set. |
 | `daysRequested` | `number` | `730` | Days of history asked for at link time. |
 | `clientName` | `string` | `"Elements"` | The app name Plaid Link shows. |
 
@@ -269,8 +295,9 @@ configure(opts?: BankFeedsPlaidOptions, hooks?: BankFeedsPlaidHooks): void
 |---|---|---|
 | `authorize` | `(action: BankFeedsPlaidAction) => boolean \| Promise<boolean>` | First, by every page's `load` function and every `@rpc` function, with the action that function performs. It returns `true` to allow. A hook that returns `false`, returns nothing or throws refuses. With no `authorize` hook every `load` function and every `@rpc` function throws `ForbiddenError`. The webhook route does not call it. |
 | `currentUserId` | `() => string \| Promise<string>` | When a link token is made. The id is sent to Plaid as `client_user_id`. With no hook, `"owner"` is sent. |
+| `linkUrls` | `() => PlaidLinkUrls \| Promise<PlaidLinkUrls>` | When the "Link a bank" button asks for a link token. `PlaidLinkUrls` is `{ webhookUrl?: string; returnUrl?: string }`: the address Plaid posts webhooks to and the address a bank's OAuth sign in returns to. The app builds each from `getAppUrl()` and its own route. An address that is left out is not sent, and with no hook neither is sent. |
 
-The package waits for both hooks, so a hook can be `async` and read the app's
+The package waits for every hook, so a hook can be `async` and read the app's
 database. `authorize` in `src/configure.ts` carries the build tag
 `@redirect to=authorizeAsync`, and the build awaits `authorizeAsync` at each
 call. `authorizeAsync` throws `ForbiddenError` unless the hook's answer is
@@ -288,7 +315,7 @@ function passes one member to the `authorize` hook before it reads or writes.
 | `BankFeedsPlaidAction.Link` | Linking a bank through Plaid Link and unlinking a linked bank. | `newLinkToken`, `finishLink`, `unlinkItem` |
 | `BankFeedsPlaidAction.Sync` | Starting a sync of a linked bank's transactions. | `syncItemNow` |
 
-The `@rpc` functions are in `src/rpc.ts` and the `<Link>` template calls them. The
+The `@rpc` functions are in `src/rpc.ts` and the `<LinkedBanks>` template calls them. The
 webhook route, the sync jobs and the daily sync pass no action, because no
 person's session starts them. The webhook route verifies Plaid's signature.
 
@@ -299,7 +326,7 @@ All carry the `@server` build tag and are exported from
 
 | Function | Does |
 |---|---|
-| `createLinkToken(): string` | Calls `/link/token/create` for the `transactions` product with `daysRequested`, the webhook address and the redirect address. |
+| `createLinkToken(urls: PlaidLinkUrls): string` | Calls `/link/token/create` for the `transactions` product with `daysRequested`, and with `urls.webhookUrl` and `urls.returnUrl` when each is given. The `newLinkToken` `@rpc` function passes it what the `linkUrls` hook returns. |
 | `linkItem(publicToken: string, institutionName?: string): string` | Calls `/item/public_token/exchange` and `/accounts/get`, stores the Item, stores each deposit and card account with `bankFeeds.upsertAccount`, records each in `itemAccounts`, and runs the first sync. Returns the Item's row id. |
 | `syncItem(id: string): SyncResult` | Reads every page of `/transactions/sync` since the stored cursor and writes the result through bank-feeds. |
 | `removeItem(id: string): void` | Calls `/item/remove` and deletes the Item row. The accounts and transactions in bank-feeds are kept. When Plaid answers `ITEM_NOT_FOUND`, the Item row is deleted too. Any other error from Plaid is thrown and the row stays. |
@@ -346,13 +373,17 @@ draws the template inside its own layout.
 | `link` | `<Link>` | `LinkData` | `/bank/plaid` | `authorize(BankFeedsPlaidAction.Read)` |
 | `return` | `<Return>` | `ReturnData` | `/bank/plaid/return` | `authorize(BankFeedsPlaidAction.Read)` |
 
-The app routes the `link` page at the `path` option and the `return` page at
-`path` + `/return`. Each data type has a `title` for the app's `<title>`.
+The paths in the table are examples: the app chooses each path. Each data
+type has a `title` for the app's `<title>`. `<Link>` links to no other page
+and takes no `links`. `<Return>` has a required `links` attribute of the
+type `ReturnLinks`, with one member, `link: string`, the path of the link
+page.
 
 The `return` page is the page a bank's OAuth sign in returns to. `<Return>`
-draws `<Link>` with `data.returning` true, and Plaid Link opens again on that
-page with the link token the link started with and the returned address,
-which finishes the link. The browser then goes to `path`.
+draws the linked banks with `data.returning` true, and Plaid Link opens
+again on that page with the link token the link started with and the
+returned address, which finishes the link. The browser then goes to
+`links.link`.
 
 The app imports `load` and the data type from
 `@elements/bank-feeds-plaid/pages/<folder>` and the template from
@@ -361,11 +392,14 @@ The app imports `load` and the data type from
 
 ## Templates
 
-`<Link>` is built from `link-button` (the "Link a bank" button) and
-`item-list` (the linked banks), which an app can import on their own from
-`@elements/bank-feeds-plaid/templates/<name>`.
+`<Link>` and `<Return>` both draw `linked-banks`, which is built from
+`link-button` (the "Link a bank" button) and `item-list` (the linked banks).
+An app can import each on its own from
+`@elements/bank-feeds-plaid/templates/<name>`. `<LinkedBanks>` takes the
+page's `data` and an optional `onLinked` function, which it calls after a
+bank is linked.
 
-`<Link>` draws its heading with `PageHeader` of `@elements/ui`, with
+`<LinkedBanks>` draws its heading with `PageHeader` of `@elements/ui`, with
 `data.title` as the `<h1>` and the "Link a bank" button in the header's
 `actions` slot. Plaid Link draws its own frame over the page when the button
 is clicked. The linked banks are in a `TableFrame`. The package has no
@@ -379,8 +413,9 @@ the button, and the page draws the reason in its own `Alert`.
 ## Webhooks
 
 The router exported from `@elements/bank-feeds-plaid/router` has one route,
-`POST /webhook`. The app mounts the router under `path`, so Plaid posts to
-`path` + `/webhook`.
+`POST /webhook`, relative to the path the app mounts the router at. Plaid
+posts to the `webhookUrl` the app's `linkUrls` hook returns, which is the
+app's URL, that path and `/webhook`.
 
 The route verifies the request the way Plaid documents: the
 `Plaid-Verification` header is a JWT signed with ES256, the public key comes
