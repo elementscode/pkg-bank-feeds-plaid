@@ -2,7 +2,7 @@ import "./style.css";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { PlaidItemSummary, formatDay } from "../../models";
+import { PlaidItemStatus, PlaidItemSummary, formatDay } from "../../models";
 
 /**
  * The linked banks as a table: the bank, whether its last sync worked, the
@@ -26,10 +26,10 @@ import { PlaidItemSummary, formatDay } from "../../models";
       </thead>
       <tbody>
         <tr e:for={item of items}>
-          <TableCell>{item.institution}</TableCell>
+          <TableCell>{item.institution ?? ""}</TableCell>
           <TableCell wrap>
-            <Badge e:if={item.status === "ok"} variant="success">Syncing</Badge>
-            <span e:else><Badge variant="danger">Stopped</Badge> {item.error}</span>
+            <Badge e:if={item.status === PlaidItemStatus.Ok} variant="success">Syncing</Badge>
+            <span e:else><Badge variant="danger">Stopped</Badge> {item.error ?? ""}</span>
           </TableCell>
           <TableCell class="bank-feeds-plaid-muted">{formatDay(item.lastSyncedAt)}</TableCell>
           <TableCell>

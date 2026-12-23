@@ -12,7 +12,17 @@ export enum BankFeedsPlaidAction {
 
 export type PlaidEnvironment = "sandbox" | "production";
 
-export type PlaidItemStatus = "ok" | "error";
+/**
+ * Whether a linked bank's last call to Plaid worked. It is not stored: it is
+ * read from the Item's error.
+ */
+export enum PlaidItemStatus {
+  /** The last call worked, or no call has been made yet. */
+  Ok = "ok",
+
+  /** The last call failed, and `error` says why. */
+  Error = "error",
+}
 
 /**
  * A linked bank login, which Plaid calls an Item, as the pages show it. The
@@ -22,13 +32,15 @@ export interface PlaidItemSummary {
   id: string;
 
   /** Plaid's id for the Item. */
-  itemId: string;
-  institution: string;
+  vendorId: string;
+
+  /** The bank's name, read from the Item's bank-feeds accounts. Null when none of them has one. */
+  institution: string | null;
   status: PlaidItemStatus;
   lastSyncedAt: Date | null;
 
-  /** Plaid's error code and message from the last failed call, or "". */
-  error: string;
+  /** Plaid's error code and message from the last call when it failed, or null. */
+  error: string | null;
 }
 
 /** What one sync of an Item did. */

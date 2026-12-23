@@ -1,16 +1,31 @@
 import { Request, Response, test, equal, throws, db } from "@elements/app";
-import { listAccounts, listPossibleDuplicates, listTransactions, recordTransactions } from "@elements/bank-feeds";
+import {
+  BankAccountKind,
+  listAccounts,
+  listPossibleDuplicates,
+  listTransactions,
+  recordTransactions,
+  upsertAccount,
+} from "@elements/bank-feeds";
 import { createHash, generateKeyPairSync, sign } from "#crypto";
 import { configure } from "./configure";
 import { SyncItemJob } from "./jobs/sync-item";
-import { BankFeedsPlaidAction } from "./models";
+import { BankFeedsPlaidAction, PlaidItemStatus } from "./models";
 import loadLink from "./pages/link";
 import { Link } from "./pages/link/template";
 import loadReturn from "./pages/return";
 import { Return } from "./pages/return/template";
 import { finishLink, newLinkToken, syncItemNow, unlinkItem } from "./rpc";
 import { PlaidError, PlaidSyncPage, PlaidTransaction, setPlaidTransport } from "./plaid";
-import { createLinkToken, linkItem, listItems, plaidAmountCents, removeItem, syncItem } from "./services";
+import {
+  createLinkToken,
+  linkItem,
+  listItems,
+  plaidAccountKind,
+  plaidAmountCents,
+  removeItem,
+  syncItem,
+} from "./services";
 import { handleWebhook, verifyWebhook } from "./webhook";
 
 /* Recorded response shapes from Plaid's Sandbox, with invented values. */
@@ -130,8 +145,8 @@ function mutation(): PlaidError {
   );
 }
 
-function storedCursor(id: string): string {
-  return db.query<{ cursor: string }>`
+function storedCursor(id: string): string | null {
+  return db.query<{ cursor: string | null }>`
     select cursor
     from bankFeedsPlaid.items
     where id = ${id}
@@ -139,7 +154,7 @@ function storedCursor(id: string): string {
 }
 
 function amounts(): number[] {
-  return listTransactions({ source: "plaid" }).map((each) => each.amountCents).sort((a, b) => a - b);
+  return listTransactions({ vendor: "plaid" }).map((each) => each.amountCents).sort((a, b) => a - b);
 }
 
 /* No page's load writes to the response. */
@@ -170,7 +185,59 @@ function syncCalls(calls: Call[]): Call[] {
   return calls.filter((call) => call.path === "/transactions/sync");
 }
 
+/* Runs a statement Postgres must refuse, and returns its message. */
+function refusedByDatabase(run: () => unknown): string {
+  return throws(() => {
+    db.tx(run);
+  }).message;
+}
+
+/* The bank-feeds account ids each linked bank feeds, as Plaid account ids. */
+function fedAccounts(itemId: string): string[] {
+  const byId = new Map(listAccounts().map((account) => [account.id, account.vendorId]));
+
+  const links = db.query<{ accountId: string }>`
+    select accountId
+    from bankFeedsPlaid.itemAccounts
+    where itemId = ${itemId}
+  `.all();
+
+  return links.map((link) => byId.get(link.accountId) ?? "").sort();
+}
+
 test("bank feeds plaid", () => {
+  test("every account type and subtype Plaid documents has a bank-feeds kind, or is left out", () => {
+    const depository: [string, BankAccountKind][] = [
+      ["checking", BankAccountKind.Checking],
+      ["savings", BankAccountKind.Savings],
+      ["hsa", BankAccountKind.Savings],
+      ["cd", BankAccountKind.Savings],
+      ["money market", BankAccountKind.Savings],
+      ["paypal", BankAccountKind.Checking],
+      ["prepaid", BankAccountKind.Checking],
+      ["cash management", BankAccountKind.Checking],
+      ["ebt", BankAccountKind.Checking],
+    ];
+
+    for (const [subtype, kind] of depository) {
+      equal(plaidAccountKind("depository", subtype), kind);
+    }
+
+    equal(plaidAccountKind("depository"), BankAccountKind.Checking);
+    equal(plaidAccountKind("credit", "credit card"), BankAccountKind.Card);
+    equal(plaidAccountKind("credit", "paypal"), BankAccountKind.Card);
+    equal(plaidAccountKind("credit"), BankAccountKind.Card);
+
+    for (const type of ["loan", "investment", "brokerage", "other"]) {
+      equal(plaidAccountKind(type, "mortgage"), null);
+    }
+
+    /* A word Plaid does not document is refused, not stored as a guess. */
+    throws(() => plaidAccountKind("depository", "treasure chest"));
+    throws(() => plaidAccountKind("credit", "store card"));
+    throws(() => plaidAccountKind("crypto", "wallet"));
+  });
+
   test("a Plaid amount is turned around: positive at Plaid is money leaving the account", () => {
     equal(plaidAmountCents(12.34), -1234);
     equal(plaidAmountCents(-500), 50000);
@@ -217,23 +284,124 @@ test("bank feeds plaid", () => {
     equal(calls.map((call) => call.path), ["/item/public_token/exchange", "/accounts/get", "/transactions/sync"]);
     equal(calls[0].body, { public_token: "public-sandbox-test" });
     equal(accounts.map((account) => [account.kind, account.mask, account.vendor, account.vendorId]), [
-      ["card", "3333", "plaid", "acc-card"],
-      ["checking", "0000", "plaid", "acc-checking"],
+      [BankAccountKind.Card, "3333", "plaid", "acc-card"],
+      [BankAccountKind.Checking, "0000", "plaid", "acc-checking"],
     ]);
     equal(accounts[1].institution, "Test Bank");
     equal(amounts(), [-1234, 50000]);
     equal(storedCursor(id), "c1");
-    equal(listItems().map((item) => [item.institution, item.status, item.error]), [["Test Bank", "ok", ""]]);
+    equal(listItems().map((item) => [item.vendorId, item.institution, item.status, item.error]), [
+      ["item-test-1", "Test Bank", PlaidItemStatus.Ok, null],
+    ]);
     equal(JSON.stringify(listItems()).includes("access-sandbox-test"), false);
+  });
+
+  test("an item's accounts are recorded, and its bank's name is read from them", () => {
+    plaid([page({ next_cursor: "c1" })]);
+
+    const id = linkItem("public-sandbox-test", "Test Bank");
+
+    equal(fedAccounts(id), ["acc-card", "acc-checking"]);
+
+    /* The name is the bank-feeds account's. Changing it there changes what the linked bank is called. */
+    for (const account of listAccounts()) {
+      upsertAccount({ id: account.id, name: account.name, kind: account.kind, institution: "Renamed Bank" });
+    }
+
+    equal(listItems().map((item) => item.institution), ["Renamed Bank"]);
+
+    /* Linking the same Item again keeps one row per account. */
+    plaid([page({ next_cursor: "c1" })]);
+    equal(linkItem("public-sandbox-test"), id);
+    equal(fedAccounts(id), ["acc-card", "acc-checking"]);
+  });
+
+  test("an item has no cursor before its first sync, and no stored status", () => {
+    plaid([page({})]);
+
+    const id = linkItem("public-sandbox-test");
+
+    equal(storedCursor(id), null);
+    equal(listItems().map((item) => [item.status, item.error, item.lastSyncedAt !== null]), [
+      [PlaidItemStatus.Ok, null, true],
+    ]);
+  });
+
+  test("the database refuses an item with an empty text, a second item with Plaid's id, and an account fed by two items", () => {
+    plaid([page({})]);
+
+    const id = linkItem("public-sandbox-test");
+
+    function insert(vendorId: string, accessToken: string): string {
+      return refusedByDatabase(() => {
+        db.query`
+          insert into bankFeedsPlaid.items (
+            vendorId,
+            accessToken
+          ) values (
+            ${vendorId},
+            ${accessToken}
+          )
+        `;
+      });
+    }
+
+    equal(insert("item-test-1", "token").includes("items_vendor_id"), true);
+    equal(insert("", "token").includes("items_vendor_id_given"), true);
+    equal(insert("item-test-2", "").includes("items_access_token_given"), true);
+
+    equal(
+      refusedByDatabase(() => {
+        db.query`
+          update bankFeedsPlaid.items
+          set cursor = ''
+          where id = ${id}
+        `;
+      }).includes("items_cursor_given"),
+      true,
+    );
+
+    equal(
+      refusedByDatabase(() => {
+        db.query`
+          update bankFeedsPlaid.items
+          set error = ''
+          where id = ${id}
+        `;
+      }).includes("items_error_given"),
+      true,
+    );
+
+    const fed = db.query<{ accountId: string }>`
+      select accountId
+      from bankFeedsPlaid.itemAccounts
+      where itemId = ${id}
+      limit 1
+    `.firstOrThrow();
+
+    equal(
+      refusedByDatabase(() => {
+        db.query`
+          insert into bankFeedsPlaid.itemAccounts (
+            itemId,
+            accountId
+          ) values (
+            ${id},
+            ${fed.accountId}
+          )
+        `;
+      }).includes("item_accounts_account_id"),
+      true,
+    );
   });
 
   test("the Plaid object is stored as raw", () => {
     plaid([page({ added: [transaction("t1", 12.34, { merchant_name: "Corner Shop" })], next_cursor: "c1" })]);
     linkItem("public-sandbox-test");
 
-    const stored = listTransactions({ source: "plaid" })[0];
+    const stored = listTransactions({ vendor: "plaid" })[0];
 
-    equal(stored.sourceId, "t1");
+    equal([stored.vendor, stored.vendorId, stored.fingerprint], ["plaid", "t1", null]);
     equal(stored.description, "Purchase t1");
     equal((stored.raw as PlaidTransaction).merchant_name, "Corner Shop");
     equal((stored.raw as PlaidTransaction).amount, 12.34);
@@ -280,14 +448,15 @@ test("bank feeds plaid", () => {
     equal(code, "ITEM_LOGIN_REQUIRED");
     equal(storedCursor(id), "c0");
     equal(amounts(), [-900]);
-    equal(listItems()[0].status, "error");
-    equal(listItems()[0].error.includes("ITEM_LOGIN_REQUIRED"), true);
+    equal(listItems()[0].status, PlaidItemStatus.Error);
+    equal(listItems()[0].error!.includes("ITEM_LOGIN_REQUIRED"), true);
 
     const result = syncItem(id);
 
     equal(result.added, 2);
     equal(storedCursor(id), "c2");
-    equal(listItems()[0].status, "ok");
+    equal(listItems()[0].status, PlaidItemStatus.Ok);
+    equal(listItems()[0].error, null);
     equal(syncCalls(calls).map((call) => call.body.cursor), [undefined, "c0", "c1", "c0", "c1"]);
   });
 
@@ -322,15 +491,15 @@ test("bank feeds plaid", () => {
 
     const id = linkItem("public-sandbox-test");
 
-    equal(listTransactions({ source: "plaid" }).map((each) => [each.sourceId, each.pending, each.reportedAt]), [
+    equal(listTransactions({ vendor: "plaid" }).map((each) => [each.vendorId, each.pending, each.reportedAt]), [
       ["p1", true, null],
     ]);
 
     const result = syncItem(id);
-    const stored = listTransactions({ source: "plaid" });
+    const stored = listTransactions({ vendor: "plaid" });
 
     equal(result.removed, 1);
-    equal(stored.map((each) => [each.sourceId, each.pending, each.amountCents]), [["t1", false, -2150]]);
+    equal(stored.map((each) => [each.vendorId, each.pending, each.amountCents]), [["t1", false, -2150]]);
     equal(stored[0].reportedAt !== null, true);
   });
 
@@ -344,7 +513,7 @@ test("bank feeds plaid", () => {
 
     syncItem(id);
 
-    equal(listTransactions({ source: "plaid" }).map((each) => each.sourceId), ["t1"]);
+    equal(listTransactions({ vendor: "plaid" }).map((each) => each.vendorId), ["t1"]);
   });
 
   test("a modified transaction changes the stored row, and a removed one is deleted", () => {
@@ -383,14 +552,16 @@ test("bank feeds plaid", () => {
     const checking = listAccounts().find((account) => account.vendorId === "acc-checking")!;
 
     recordTransactions(checking.id, [
-      { postedOn: "2026-12-10", description: "PURCHASE", amountCents: -1000, source: "csv", sourceId: "row-1" },
+      { postedOn: "2026-12-10", description: "PURCHASE", amountCents: -1000, fingerprint: "row-1" },
     ]);
 
     const result = syncItem(id);
 
     equal(result.duplicates, 1);
     equal(listTransactions({ accountId: checking.id }).length, 1);
-    equal(listPossibleDuplicates(checking.id).map((each) => each.source), ["plaid"]);
+    equal(listPossibleDuplicates(checking.id).map((each) => [each.vendor, each.vendorId, each.matchedVendor]), [
+      ["plaid", "t1", null],
+    ]);
   });
 
   test("a loan account at the same login is not stored, and neither are its transactions", () => {
@@ -415,6 +586,8 @@ test("bank feeds plaid", () => {
 
     equal(calls[calls.length - 1], { path: "/item/remove", body: { access_token: "access-sandbox-test" } });
     equal(listItems().length, 0);
+    equal(fedAccounts(id), []);
+    equal(listAccounts().length, 2);
     equal(amounts(), [-1000]);
   });
 

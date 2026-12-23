@@ -7,6 +7,7 @@ export {
   createLinkToken,
   linkItem,
   listItems,
+  plaidAccountKind,
   plaidAmountCents,
   removeItem,
   syncAllItems,

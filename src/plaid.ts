@@ -177,15 +177,15 @@ export function accountsGet(accessToken: string): PlaidAccounts {
 }
 
 /**
- * One page of /transactions/sync. An empty cursor asks for the whole
+ * One page of /transactions/sync. A null cursor asks for the whole
  * history.
  *
  * @server
  */
-export function transactionsSync(accessToken: string, cursor: string): PlaidSyncPage {
+export function transactionsSync(accessToken: string, cursor: string | null): PlaidSyncPage {
   const body: Record<string, unknown> = { access_token: accessToken, count: 500 };
 
-  if (cursor !== "") {
+  if (cursor !== null) {
     body.cursor = cursor;
   }
 

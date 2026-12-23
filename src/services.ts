@@ -8,7 +8,7 @@ import {
   upsertAccount,
 } from "@elements/bank-feeds";
 import { plaidHooks, plaidOptions } from "./configure";
-import { PlaidItemSummary, SyncResult } from "./models";
+import { PlaidItemStatus, PlaidItemSummary, SyncResult } from "./models";
 import {
   PlaidAccount,
   PlaidError,
@@ -21,8 +21,8 @@ import {
 } from "./plaid";
 import { settle } from "./settle";
 
-/* The source name of every transaction and account this package writes. */
-const SOURCE = "plaid";
+/* The vendor name of every transaction and account this package writes. */
+const VENDOR = "plaid";
 
 /* Plaid's error code when the transactions changed while their pages were being read. */
 const MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
@@ -30,42 +30,79 @@ const MUTATION = "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION";
 /* An Item with its access token. It stays on the server. */
 interface ItemRow {
   id: string;
-  itemId: string;
+  vendorId: string;
   accessToken: string;
-  institution: string;
-  cursor: string;
+  cursor: string | null;
 }
 
 function findItem(id: string): ItemRow {
   return db.query<ItemRow>`
     select
       id,
-      itemId,
+      vendorId,
       accessToken,
-      institution,
       cursor
     from bankFeedsPlaid.items
     where id = ${id}
   `.firstOrThrow("No linked bank has that id.");
 }
 
+/*
+ * The bank's name for each Item, by Item id. The name is kept on the
+ * bank-feeds account, so it is read from the Item's accounts: the first of
+ * them that has one. An Item none of whose accounts has a name is left out.
+ */
+function institutions(): Map<string, string> {
+  const names = new Map(listAccounts().map((account) => [account.id, account.institution]));
+
+  const links = db.query<{ itemId: string; accountId: string }>`
+    select
+      itemId,
+      accountId
+    from bankFeedsPlaid.itemAccounts
+    order by createdAt, id
+  `.all();
+
+  const byItem = new Map<string, string>();
+
+  for (const link of links) {
+    const name = names.get(link.accountId);
+
+    if (name && !byItem.has(link.itemId)) {
+      byItem.set(link.itemId, name);
+    }
+  }
+
+  return byItem;
+}
+
 /**
- * The linked banks, without their access tokens.
+ * The linked banks, without their access tokens, by the bank's name and
+ * then oldest first. `status` is read from `error`: an Item with no error
+ * is ok.
  *
  * @server
  */
 export function listItems(): PlaidItemSummary[] {
-  return db.query<PlaidItemSummary>`
+  const rows = db.query<Omit<PlaidItemSummary, "institution">>`
     select
       id,
-      itemId,
-      institution,
-      status,
+      vendorId,
+      case
+        when error is null then ${PlaidItemStatus.Ok}::text
+        else ${PlaidItemStatus.Error}::text
+      end as status,
       lastSyncedAt,
       error
     from bankFeedsPlaid.items
-    order by institution, createdAt
+    order by createdAt, id
   `.all();
+
+  const names = institutions();
+  const items = rows.map((row) => ({ ...row, institution: names.get(row.id) ?? null }));
+
+  /* The sort keeps the order of creation for banks with the same name. */
+  return items.sort((a, b) => (a.institution ?? "").localeCompare(b.institution ?? ""));
 }
 
 /**
@@ -74,11 +111,11 @@ export function listItems(): PlaidItemSummary[] {
  *
  * @server
  */
-export function findItemId(plaidItemId: string): string | null {
+export function findItemId(vendorId: string): string | null {
   const row = db.query<{ id: string }>`
     select id
     from bankFeedsPlaid.items
-    where itemId = ${plaidItemId}
+    where vendorId = ${vendorId}
   `.first();
 
   return row ? row.id : null;
@@ -104,42 +141,100 @@ export function createLinkToken(): string {
   });
 }
 
-/* A Plaid account type and subtype as a bank-feeds kind. */
-function kindOf(account: PlaidAccount): BankAccountKind {
-  if (account.type === "credit") {
-    return "card";
+/* Plaid's subtypes of a depository account, each as a bank-feeds kind. */
+const DEPOSITORY_KINDS: Record<string, BankAccountKind> = {
+  "checking": BankAccountKind.Checking,
+  "savings": BankAccountKind.Savings,
+  "hsa": BankAccountKind.Savings,
+  "cd": BankAccountKind.Savings,
+  "money market": BankAccountKind.Savings,
+  "paypal": BankAccountKind.Checking,
+  "prepaid": BankAccountKind.Checking,
+  "cash management": BankAccountKind.Checking,
+  "ebt": BankAccountKind.Checking,
+};
+
+/* Plaid's subtypes of a credit account. Each is a card in bank-feeds. */
+const CREDIT_SUBTYPES = ["credit card", "paypal"];
+
+/* Plaid's account types that are not bank accounts. An account of one of them is not stored. */
+const TYPES_LEFT_OUT = ["loan", "investment", "brokerage", "other"];
+
+/**
+ * Plaid's word for an account, its type and subtype, as a bank-feeds kind.
+ * This is the one place Plaid's words are read. A deposit account is
+ * checking or savings by its subtype, and with no subtype it is checking. A
+ * credit account is a card. A loan, an investment account and Plaid's
+ * "other" type are not bank accounts, and the answer for them is null. A
+ * type or a subtype Plaid does not document throws, so a new word is seen
+ * and never stored as a guess.
+ *
+ * @server
+ */
+export function plaidAccountKind(type: string, subtype: string | null = null): BankAccountKind | null {
+  if (TYPES_LEFT_OUT.includes(type)) {
+    return null;
   }
 
-  if (account.subtype === "savings" || account.subtype === "money market" || account.subtype === "cd") {
-    return "savings";
+  if (type === "depository") {
+    const kind = subtype === null ? BankAccountKind.Checking : DEPOSITORY_KINDS[subtype];
+
+    if (!kind) {
+      throw new Error(`@elements/bank-feeds-plaid: Plaid's depository subtype "${subtype}" has no account kind.`);
+    }
+
+    return kind;
   }
 
-  return "checking";
+  if (type === "credit") {
+    if (subtype !== null && !CREDIT_SUBTYPES.includes(subtype)) {
+      throw new Error(`@elements/bank-feeds-plaid: Plaid's credit subtype "${subtype}" has no account kind.`);
+    }
+
+    return BankAccountKind.Card;
+  }
+
+  throw new Error(`@elements/bank-feeds-plaid: Plaid's account type "${type}" has no account kind.`);
 }
 
 /*
- * Stores each of the Item's accounts in bank-feeds and returns the
- * bank-feeds account id for each Plaid account id.
+ * Stores each of the Item's accounts in bank-feeds, records that the Item
+ * feeds it, and returns the bank-feeds account id for each Plaid account
+ * id. `institution` is the bank's name, or null to keep the name each
+ * stored account has.
  */
-function upsertAccounts(accounts: PlaidAccount[], institution: string): Map<string, string> {
+function upsertAccounts(itemId: string, accounts: PlaidAccount[], institution: string | null): Map<string, string> {
   const ids = new Map<string, string>();
 
   for (const account of accounts) {
-    /* Only deposit and card accounts are bank accounts. A loan or an
-       investment account at the same login is left out. */
-    if (account.type !== "depository" && account.type !== "credit") {
+    const kind = plaidAccountKind(account.type, account.subtype ?? null);
+
+    /* A loan or an investment account at the same login is left out. */
+    if (kind === null) {
       continue;
     }
 
     const stored = upsertAccount({
       name: account.official_name || account.name,
-      kind: kindOf(account),
-      institution,
-      mask: account.mask ?? "",
+      kind,
+      institution: institution ?? undefined,
+      mask: account.mask || undefined,
       currency: account.balances?.iso_currency_code ?? "USD",
-      vendor: SOURCE,
+      vendor: VENDOR,
       vendorId: account.account_id,
     });
+
+    db.query`
+      insert into bankFeedsPlaid.itemAccounts (
+        itemId,
+        accountId
+      ) values (
+        ${itemId},
+        ${stored.id}
+      )
+      on conflict (accountId) do update
+      set itemId = excluded.itemId
+    `;
 
     ids.set(account.account_id, stored.id);
   }
@@ -164,8 +259,8 @@ function rowOf(transaction: PlaidTransaction): NewBankTransaction {
     description: transaction.name ?? transaction.merchant_name ?? "",
     amountCents: plaidAmountCents(transaction.amount),
     pending: transaction.pending,
-    source: SOURCE,
-    sourceId: transaction.transaction_id,
+    vendor: VENDOR,
+    vendorId: transaction.transaction_id,
     raw: transaction,
   };
 }
@@ -174,7 +269,7 @@ interface PageSet {
   added: PlaidTransaction[];
   modified: PlaidTransaction[];
   removed: string[];
-  cursor: string;
+  cursor: string | null;
   pages: number;
   restarts: number;
 }
@@ -195,7 +290,9 @@ function readPages(item: ItemRow): PageSet {
       set.added.push(...page.added);
       set.modified.push(...page.modified);
       set.removed.push(...page.removed.map((each) => each.transaction_id));
-      set.cursor = page.next_cursor;
+
+      /* Plaid answers an empty cursor while it has no transactions yet. */
+      set.cursor = page.next_cursor || null;
       set.pages++;
       more = page.has_more;
     }
@@ -221,9 +318,7 @@ function markFailed(id: string, err: unknown): void {
 
   db.query`
     update bankFeedsPlaid.items
-    set
-      status = 'error',
-      error = ${message}
+    set error = ${message}
     where id = ${id}
   `;
 }
@@ -271,14 +366,15 @@ export function syncItem(id: string): SyncResult {
   const accountIds = new Map<string, string>();
 
   for (const account of listAccounts()) {
-    if (account.vendor === SOURCE) {
+    if (account.vendor === VENDOR && account.vendorId !== null) {
       accountIds.set(account.vendorId, account.id);
     }
   }
 
   /* An account opened at the bank after the link is not stored yet. */
   if (transactions.some((transaction) => !accountIds.has(transaction.account_id))) {
-    const fresh = upsertAccounts(accountsGet(item.accessToken).accounts, item.institution);
+    const atPlaid = accountsGet(item.accessToken).accounts;
+    const fresh = db.tx(() => upsertAccounts(id, atPlaid, institutions().get(id) ?? null));
 
     for (const [plaidId, accountId] of fresh) {
       accountIds.set(plaidId, accountId);
@@ -287,7 +383,7 @@ export function syncItem(id: string): SyncResult {
 
   db.tx(() => {
     for (const transactionId of set.removed) {
-      result.removed += removeTransaction(SOURCE, transactionId);
+      result.removed += removeTransaction(VENDOR, transactionId);
     }
 
     const rows = new Map<string, NewBankTransaction[]>();
@@ -301,7 +397,7 @@ export function syncItem(id: string): SyncResult {
       }
 
       if (!transaction.pending && transaction.pending_transaction_id) {
-        result.removed += removeTransaction(SOURCE, transaction.pending_transaction_id);
+        result.removed += removeTransaction(VENDOR, transaction.pending_transaction_id);
       }
 
       if (!rows.has(accountId)) {
@@ -323,9 +419,8 @@ export function syncItem(id: string): SyncResult {
     db.query`
       update bankFeedsPlaid.items
       set
-        cursor = ${set.cursor},
-        status = 'ok',
-        error = '',
+        cursor = ${set.cursor}::text,
+        error = null,
         lastSyncedAt = now()
       where id = ${id}
     `;
@@ -347,29 +442,23 @@ export function syncItem(id: string): SyncResult {
 export function linkItem(publicToken: string, institutionName: string = ""): string {
   const exchanged = publicTokenExchange(publicToken);
   const accounts = accountsGet(exchanged.access_token);
-  const institution = institutionName || accounts.item?.institution_name || accounts.item?.institution_id || "";
+  const institution = institutionName || accounts.item?.institution_name || accounts.item?.institution_id || null;
 
   const id = db.tx(() => {
     const row = db.query<{ id: string }>`
       insert into bankFeedsPlaid.items (
-        itemId,
-        accessToken,
-        institutionId,
-        institution
+        vendorId,
+        accessToken
       ) values (
         ${exchanged.item_id},
-        ${exchanged.access_token},
-        ${accounts.item?.institution_id ?? ""},
-        ${institution}
+        ${exchanged.access_token}
       )
-      on conflict (itemId) do update
-      set
-        accessToken = excluded.accessToken,
-        institution = excluded.institution
+      on conflict (vendorId) do update
+      set accessToken = excluded.accessToken
       returning id
     `.firstOrThrow();
 
-    upsertAccounts(accounts.accounts, institution);
+    upsertAccounts(row.id, accounts.accounts, institution);
 
     return row.id;
   });

@@ -8,11 +8,36 @@ from Plaid's script address.
 
 ## Tables
 
-In the Postgres schema `bankFeedsPlaid`.
+In the Postgres schema `bankFeedsPlaid`, made by one migration. Every table
+has `id`, `createdAt` and `updatedAt`. A column that can be empty is null when
+it is empty, never `''`.
 
-| Table | Holds |
+| Table | Columns |
 |---|---|
-| `items` | One row per linked bank login, which Plaid calls an Item: itemId, accessToken, institutionId, institution, cursor, status (`ok` or `error`), lastSyncedAt, error. |
+| `items` | One row per linked bank login, which Plaid calls an Item: `vendorId` (Plaid's id for the Item, unique), `accessToken`, `cursor` (null before the first sync), `lastSyncedAt` (null before the first sync), `error` (null when the last call worked). |
+| `itemAccounts` | The bank-feeds accounts an Item feeds: `itemId` (deleted with its Item), `accountId` (the id of a row of `bankFeeds.accounts`, a plain `uuid` with no foreign key, unique). |
+
+Three things are read and not stored:
+
+- An Item's status. `PlaidItemStatus.Ok` (`"ok"`) when `error` is null, and
+  `PlaidItemStatus.Error` (`"error"`) when it is not. `listItems` computes it.
+- The bank's name. It is `institution` on the bank-feeds account, because an
+  account that only takes CSV files has a bank and no Item. `listItems`
+  reads it from the Item's accounts.
+- Plaid's id for an account. It is `vendorId` on the bank-feeds account,
+  with `vendor` `"plaid"`.
+
+Plaid's words for an account, its `type` and `subtype`, are read in one
+function, `plaidAccountKind`, and stored as bank-feeds' `BankAccountKind`:
+
+| Plaid `type` | Plaid `subtype` | Stored as |
+|---|---|---|
+| `depository` | `checking`, `paypal`, `prepaid`, `cash management`, `ebt`, or none | `BankAccountKind.Checking` |
+| `depository` | `savings`, `hsa`, `cd`, `money market` | `BankAccountKind.Savings` |
+| `credit` | `credit card`, `paypal`, or none | `BankAccountKind.Card` |
+| `loan`, `investment`, `brokerage`, `other` | any | Not stored. |
+
+A type or subtype that is not in the table throws.
 
 The access token is never logged and never sent to the browser.
 
@@ -63,20 +88,22 @@ All carry the `@server` build tag and are exported from
 | Function | Does |
 |---|---|
 | `createLinkToken(): string` | Calls `/link/token/create` for the `transactions` product with `daysRequested`, the webhook address and the redirect address. |
-| `linkItem(publicToken: string, institutionName?: string): string` | Calls `/item/public_token/exchange` and `/accounts/get`, stores the Item, stores each deposit and card account with `bankFeeds.upsertAccount`, and runs the first sync. Returns the Item's row id. |
+| `linkItem(publicToken: string, institutionName?: string): string` | Calls `/item/public_token/exchange` and `/accounts/get`, stores the Item, stores each deposit and card account with `bankFeeds.upsertAccount`, records each in `itemAccounts`, and runs the first sync. Returns the Item's row id. |
 | `syncItem(id: string): SyncResult` | Reads every page of `/transactions/sync` since the stored cursor and writes the result through bank-feeds. |
 | `syncAllItems(): Record<string, SyncResult \| null>` | Syncs every linked bank. |
 | `removeItem(id: string): void` | Calls `/item/remove` and deletes the Item row. The accounts and transactions in bank-feeds are kept. |
-| `listItems(): PlaidItemSummary[]` | The linked banks, without access tokens. |
+| `listItems(): PlaidItemSummary[]` | The linked banks, without access tokens: `id`, `vendorId`, `institution`, `status`, `lastSyncedAt`, `error`. |
 | `scheduleDailySync(): string` | Schedules `SyncAllItemsJob`, which schedules one `SyncItemJob` per linked bank. |
 | `verifyWebhook(body: Uint8Array, header: string \| undefined, now?: Date): void` | Throws unless the `Plaid-Verification` header is Plaid's signature over the body. |
+| `plaidAccountKind(type: string, subtype?: string \| null): BankAccountKind \| null` | Plaid's account type and subtype as a bank-feeds kind, or null for an account that is not stored. Throws on a word Plaid does not document. |
 | `plaidAmountCents(amount: number): number` | A Plaid amount in dollars as bank-feeds cents, with the sign turned around. |
 
 ## Sync
 
 - Plaid's `added` and `modified` transactions go to
   `bankFeeds.recordTransactions`, and `removed` transactions go to
-  `bankFeeds.removeTransaction`.
+  `bankFeeds.removeTransaction`. Each is stored with `vendor` `"plaid"` and
+  Plaid's `transaction_id` as its `vendorId`.
 - At Plaid a positive amount is money leaving the account. In bank-feeds a
   negative amount is money leaving the account. The sync converts each
   amount and stores the Plaid object in `raw`.
