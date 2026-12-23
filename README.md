@@ -8,7 +8,7 @@ from Plaid's script address.
 
 ## Integration
 
-Each block below is copied from the `saas` reference app, where the build
+Each block below is copied from the `saas` scaffold, where the build
 type checks it.
 
 ### Install
@@ -105,7 +105,7 @@ app.cron("every day at 5am", "plaid sync", () => bankFeedsPlaid.scheduleDailySyn
 
 The webhook has no session and checks Plaid's signature. An app whose
 middleware sends every signed-out request to sign in lists the webhook's path
-with its public paths, as `app/shared/routes.ts` of the `saas` app does:
+with its public paths, as `app/shared/routes.ts` of the `saas` scaffold does:
 
 ```ts app/shared/routes.ts
 const PUBLIC = [
@@ -116,7 +116,7 @@ const PUBLIC = [
 Each of the two pages is a wrapper page of the app: a folder with two
 files. `index.ts` calls the package's `load(req, res)`, and `template.ehtml`
 holds `<html>`, the app's layout and the package's template. The link page
-of the `saas` app is below, with the title the app's menu gives the page.
+of the `saas` scaffold is below, with the title the app's menu gives the page.
 The return page differs only in the page's name: it imports
 `@elements/bank-feeds-plaid/pages/return`, and its template is `Return` with
 the data type `ReturnData`. `shellFor`, `Shell`, `SiteLayout`, the favicon
@@ -183,7 +183,7 @@ such as `onTransaction`, report each Plaid transaction to the app.
 `currentUserId`, in the `configure` call above, returns the id the package
 sends to Plaid for the person who links a bank. The package passes
 `authorize` a `BankFeedsPlaidAction` and allows the action only when the
-hook returns `true`. The `saas` app keeps one row for each action in
+hook returns `true`. The `saas` scaffold keeps one row for each action in
 `app/shared/guard.ts`. `FINANCE` is the app's list of role names,
 `["employee", "finance"]`.
 
