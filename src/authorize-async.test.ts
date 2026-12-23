@@ -1,0 +1,61 @@
+import { Request, Response, test, equal } from "@elements/app";
+import { configure } from "./configure";
+import loadLink from "./pages/link";
+import loadReturn from "./pages/return";
+import { setPlaidTransport } from "./plaid";
+import { finishLink, newLinkToken, syncItemNow, unlinkItem } from "./rpc";
+import { listItems } from "./services";
+
+const NO_ID = "00000000-0000-4000-8000-000000000000";
+
+const REQ = { params: {}, query: {} } as unknown as Request;
+const RES = {} as Response;
+
+const REFUSED = "refused after a wait";
+
+/** The message of what the call throws, or "" when it throws nothing. */
+async function thrown(call: () => unknown): Promise<string> {
+  try {
+    await call();
+  } catch (error) {
+    return (error as Error).message;
+  }
+
+  return "";
+}
+
+/* The tests are nested in one block so they run one after another: they
+   share the hooks that configure() sets. */
+test("an async authorize hook", () => {
+  test("a hook that refuses after a wait refuses both pages and every rpc function, and Plaid is never called", async () => {
+    const paths: string[] = [];
+
+    // Plaid is never reached: a refused function stops before it sends.
+    setPlaidTransport((path) => {
+      paths.push(path);
+
+      return {};
+    });
+
+    // A hook that reads the user's roles from the database answers late.
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {
+      authorize: async () => {
+        await Promise.resolve();
+
+        throw new Error(REFUSED);
+      },
+    });
+
+    equal(await thrown(() => loadLink(REQ, RES)), REFUSED);
+    equal(await thrown(() => loadReturn(REQ, RES)), REFUSED);
+    equal(await thrown(() => newLinkToken()), REFUSED);
+    equal(await thrown(() => finishLink("public-sandbox-test", "Test Bank")), REFUSED);
+    equal(await thrown(() => syncItemNow(NO_ID)), REFUSED);
+    equal(await thrown(() => unlinkItem(NO_ID)), REFUSED);
+
+    equal(paths, []);
+    equal(listItems().length, 0);
+
+    setPlaidTransport();
+  });
+});

@@ -1,5 +1,6 @@
 import { ForbiddenError } from "@elements/app";
 import { BankFeedsPlaidAction, PlaidEnvironment } from "./models";
+import { settle } from "./settle";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.bankFeedsPlaid`.
@@ -116,7 +117,9 @@ export function plaidHooks(): BankFeedsPlaidHooks {
 
 /**
  * Throws unless the app's `authorize` hook allows the current session to
- * take the action.
+ * take the action. The hook's answer is waited for, so a hook that reads
+ * the user's roles from the database refuses before anything is loaded or
+ * written.
  *
  * @server
  */
@@ -125,5 +128,5 @@ export function authorize(action: BankFeedsPlaidAction): void {
     throw new ForbiddenError("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
   }
 
-  hooks.authorize(action);
+  settle(hooks.authorize(action));
 }
