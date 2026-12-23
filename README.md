@@ -61,7 +61,7 @@ configure(opts?: BankFeedsPlaidOptions, hooks?: BankFeedsPlaidHooks): void
 
 | Hook | Type | Called |
 |---|---|---|
-| `authorize` | `(action: BankFeedsPlaidAction) => unknown` | First, by every page's `load` function and every `@rpc` function, with the action that function performs. It throws to refuse. With no `authorize` hook every `load` function and every `@rpc` function throws `ForbiddenError`. The webhook route does not call it. |
+| `authorize` | `(action: BankFeedsPlaidAction) => boolean \| Promise<boolean>` | First, by every page's `load` function and every `@rpc` function, with the action that function performs. It returns `true` to allow. A hook that returns `false`, returns nothing or throws refuses. With no `authorize` hook every `load` function and every `@rpc` function throws `ForbiddenError`. The webhook route does not call it. |
 | `currentUserId` | `() => string \| Promise<string>` | When a link token is made. The id is sent to Plaid as `client_user_id`. With no hook, `"owner"` is sent. |
 
 ## Actions
@@ -227,6 +227,8 @@ bankFeedsPlaid.configure(config.bankFeedsPlaid, {
         requireRole("owner");
         break;
     }
+
+    return true;
   },
 });
 
@@ -240,9 +242,10 @@ app.cron("every day at 5am", "plaid sync", () => bankFeedsPlaid.scheduleDailySyn
 ```
 
 `requireUser` and `requireRole` are the app's own functions, and the two
-`#app/pages/bank` routes are the app's files shown under Pages. A hook that takes
-no argument, `authorize: () => requireUser()`, decides every action the same
-way.
+`#app/pages/bank` routes are the app's files shown under Pages. The hook
+returns `true` after its role check, because any other answer refuses. A hook
+that takes no argument, calls `requireUser()` and returns `true` decides every
+action the same way.
 
 The options have precise types. A value from `config.jsoc` is typed as a
 plain string, so the app casts at the call, and `configure` checks the value

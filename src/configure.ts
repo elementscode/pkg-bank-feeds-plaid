@@ -42,13 +42,13 @@ export interface BankFeedsPlaidOptions {
  */
 export interface BankFeedsPlaidHooks {
   /**
-   * Decides whether the current session may take the action. It throws to
-   * refuse. Every page and every `@rpc` function of the package calls it
+   * Decides whether the current session may take the action. It returns
+   * `true` to allow. Any other answer refuses, and so does a throw. Every page and every `@rpc` function of the package calls it
    * first with the action the function performs. With no `authorize`
    * passed, they refuse. The webhook route does not call it: it checks
    * Plaid's signature.
    */
-  authorize?: (action: BankFeedsPlaidAction) => unknown;
+  authorize?: (action: BankFeedsPlaidAction) => boolean | Promise<boolean>;
 
   /** A stable id for the current user, sent to Plaid as `client_user_id`. Left out, "owner" is sent. */
   currentUserId?: () => string | Promise<string>;
@@ -116,17 +116,15 @@ export function plaidHooks(): BankFeedsPlaidHooks {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session to
- * take the action. The hook's answer is waited for, so a hook that reads
+ * Throws unless the app's `authorize` hook returns `true` for the action.
+ * No hook, `false`, no return value and any other value all refuse. The hook's answer is waited for, so a hook that reads
  * the user's roles from the database refuses before anything is loaded or
  * written.
  *
  * @server
  */
 export function authorize(action: BankFeedsPlaidAction): void {
-  if (!hooks.authorize) {
+  if (settle(hooks.authorize?.(action)) !== true) {
     throw new ForbiddenError("@elements/bank-feeds-plaid: pass an authorize function to bankFeedsPlaid.configure() to allow access.");
   }
-
-  settle(hooks.authorize(action));
 }

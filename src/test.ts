@@ -170,6 +170,8 @@ function refuse(action: BankFeedsPlaidAction): void {
       if (asked === action) {
         throw new Error(REFUSED);
       }
+
+      return true;
     },
   });
 }
@@ -682,7 +684,7 @@ test("bank feeds plaid", () => {
     });
 
     configure({ clientId: "client", secret: "secret", environment: "sandbox", path: "/money/plaid" }, {
-      authorize: () => {},
+      authorize: () => true,
     });
 
     const html = new Link({ data: loadLink(request, response) }).toHtml();
