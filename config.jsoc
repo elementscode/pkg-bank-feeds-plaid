@@ -1,5 +1,6 @@
 {
   name: "@elements/bank-feeds-plaid",
+  description: "Plaid for @elements/bank-feeds: a page that links a bank through Plaid Link, a sync of each linked bank's transactions, and the Plaid webhook.",
   version: "0.1.0",
   package: {
     peerDependencies: {
