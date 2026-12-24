@@ -5,6 +5,8 @@ Links bank accounts through Plaid and syncs their transactions into
 hooks the app passed to `bankFeeds.configure`, such as `onTransaction`,
 report each Plaid transaction.
 
+Its page: https://elements.dev/packages/@elements/bank-feeds-plaid
+
 ## Integration
 
 ### Install
