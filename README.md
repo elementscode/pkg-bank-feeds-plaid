@@ -63,6 +63,7 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/bank/link/template.ehtml
+import "#app/shared/styles/page.css";
 import type { LinkData } from "@elements/bank-feeds-plaid/pages/link";
 import { Link } from "@elements/bank-feeds-plaid/pages/link/template";
 
