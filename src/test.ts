@@ -705,6 +705,51 @@ test("bank feeds plaid", () => {
     equal(keyCalls, before + 1);
   });
 
+  test("with no Plaid secret, or one of only spaces, no webhook is accepted and nothing is sent to Plaid", () => {
+    const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const now = new Date("2026-12-22T12:00:00Z");
+    const body = Buffer.from('{"webhook_type":"TRANSACTIONS","webhook_code":"SYNC_UPDATES_AVAILABLE"}');
+
+    function part(value: object): string {
+      return Buffer.from(JSON.stringify(value)).toString("base64url");
+    }
+
+    /* A JWT in Plaid's form, signed by a key Plaid does not have. Its key id is new on each run. */
+    function jwt(kid: string): string {
+      const head = part({ alg: "ES256", kid, typ: "JWT" });
+
+      const payload = part({
+        iat: now.getTime() / 1000 - 30,
+        request_body_sha256: createHash("sha256").update(body).digest("hex"),
+      });
+
+      const signature = sign("sha256", Buffer.from(`${head}.${payload}`), { key: pair.privateKey, dsaEncoding: "ieee-p1363" });
+
+      return `${head}.${payload}.${signature.toString("base64url")}`;
+    }
+
+    /* The transport that posts to Plaid: it refuses before it sends when the app has no keys. */
+    setPlaidTransport();
+
+    const secrets = ["", "   "];
+
+    for (let at = 0; at < secrets.length; at++) {
+      configure({ clientId: "client", secret: secrets[at], environment: "sandbox" }, { authorize: () => true });
+
+      const name = `secret ${JSON.stringify(secrets[at])}`;
+      const kid = `kid-unset-${at}-${Date.now()}`;
+
+      equal(throws(() => verifyWebhook(body, jwt(kid), now)).message.includes("pass clientId and secret"), true, name);
+      equal(throws(() => verifyWebhook(body, "", now)).name, "WebhookError", name);
+      equal(throws(() => verifyWebhook(body, undefined, now)).name, "WebhookError", name);
+      equal(throws(() => linkItem("public-sandbox-test")).message.includes("pass clientId and secret"), true, name);
+    }
+
+    equal(listItems().length, 0);
+
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
+  });
+
   test("unlinking a bank Plaid no longer has deletes the stored item", () => {
     plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 

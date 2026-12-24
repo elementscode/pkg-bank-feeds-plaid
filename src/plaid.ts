@@ -35,7 +35,7 @@ interface PlaidErrorBody {
 async function fetchTransport(path: string, body: Record<string, unknown>): Promise<unknown> {
   const options = plaidOptions();
 
-  if (options.clientId === "" || options.secret === "") {
+  if (!options.clientId?.trim() || !options.secret?.trim()) {
     throw new Error("@elements/bank-feeds-plaid: pass clientId and secret to bankFeedsPlaid.configure().");
   }
 
