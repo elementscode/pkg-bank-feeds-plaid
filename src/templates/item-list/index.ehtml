@@ -1,45 +1,150 @@
+import "./style.css";
+import { flush } from "@elements/app";
 import { formatDay } from "@elements/bank-feeds/models";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogFooter,
+} from "@elements/ui/alert-dialog";
 import { Badge } from "@elements/ui/badge";
 import { Button } from "@elements/ui/button";
-import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@elements/ui/item";
 import { PlaidItemStatus, PlaidItemSummary } from "../../models";
 
 /**
- * The linked banks as a table: the bank, whether its last sync worked, the
- * day of that sync, and the buttons that sync it now or unlink it.
- * `onSync` and `onUnlink` are called with the linked bank's id.
+ * The linked bank a person asked to unlink, while the list asks whether
+ * they mean it. busy is true while the unlink runs. focus is the selector
+ * of the button that takes the focus once the bank's row is gone.
+ */
+interface Asking {
+  open: boolean;
+  item: PlaidItemSummary | null;
+  busy: boolean;
+  focus: string;
+}
+
+/* The Unlink button of a linked bank. */
+function unlinkButton(id: string): string {
+  return `[data-bank-feeds-plaid-unlink="${id}"]`;
+}
+
+/* The day of a bank's last sync, or "" for a bank that has not synced. */
+function syncedWords(item: PlaidItemSummary): string {
+  const day = formatDay(item.lastSyncedAt);
+
+  return day === "" ? "" : `Last synced ${day}`;
+}
+
+function askUnlink(asking: Asking, item: PlaidItemSummary): void {
+  asking.item = item;
+  asking.focus = "";
+  asking.open = true;
+}
+
+function askTitle(asking: Asking): string {
+  return `Unlink ${asking.item?.institution ?? "this bank"}?`;
+}
+
+/* Where the focus goes when the question closes: back to the button that
+   asked while its row is still listed, else to the Unlink button of the
+   bank after the unlinked one, or of the one before it. */
+function focusAfter(asking: Asking): HTMLElement | boolean {
+  if (asking.item !== null && document.querySelector(unlinkButton(asking.item.id)) !== null) {
+    return true;
+  }
+
+  if (asking.focus === "") {
+    return true;
+  }
+
+  return document.querySelector<HTMLElement>(asking.focus) ?? true;
+}
+
+/* Unlinks the bank the list asked about. The question stays open until the
+   unlink has run, so the focus is placed once the bank's row is gone. */
+async function unlink(
+  items: PlaidItemSummary[],
+  asking: Asking,
+  onUnlink: (id: string) => void | Promise<void>,
+  e: MouseEvent,
+): Promise<void> {
+  e.preventDefault();
+
+  const item = asking.item;
+
+  if (item === null || asking.busy) {
+    return;
+  }
+
+  const at = items.findIndex((each) => each.id === item.id);
+  const next = items[at + 1] ?? items[at - 1];
+
+  asking.busy = true;
+  asking.focus = next ? unlinkButton(next.id) : "";
+
+  try {
+    await onUnlink(item.id);
+  } finally {
+    asking.busy = false;
+  }
+
+  flush();
+  asking.open = false;
+}
+
+/**
+ * The linked banks as a list: each bank with whether its last sync worked,
+ * the reason under its name when it did not, the day of that sync, and the
+ * buttons that sync it now or unlink it. Unlink asks first. `onSync` and
+ * `onUnlink` are called with the linked bank's id.
  */
 <ItemList (
   items: PlaidItemSummary[],
   onSync: (id: string) => void | Promise<void> = () => {},
   onUnlink: (id: string) => void | Promise<void> = () => {},
+  private asking: Asking = { open: false, item: null, busy: false, focus: "" },
 )>
-  <Table label="Linked banks" class="bank-feeds-plaid-item-list">
-    <table>
-      <thead>
-        <tr>
-          <TableHead>Bank</TableHead>
-          <TableHead>Status</TableHead>
-          <TableHead>Last synced</TableHead>
-          <TableHead>Actions</TableHead>
-        </tr>
-      </thead>
-      <tbody>
-        <tr e:for={item of items}>
-          <TableCell>{item.institution ?? ""}</TableCell>
-          <TableCell wrap>
-            <Badge e:if={item.status === PlaidItemStatus.Ok} variant="success">Syncing</Badge>
-            <span e:else><Badge variant="danger">Stopped</Badge> {item.error ?? ""}</span>
-          </TableCell>
-          <TableCell class="text-ink-soft tabular">{formatDay(item.lastSyncedAt)}</TableCell>
-          <TableCell>
-            <div class="cluster is-xs">
-              <Button size="sm" onclick={() => onSync(item.id)}>Sync now</Button>
-              <Button size="sm" variant="danger" onclick={() => onUnlink(item.id)}>Unlink</Button>
-            </div>
-          </TableCell>
-        </tr>
-      </tbody>
-    </table>
-  </Table>
+  <ItemGroup label="Linked banks" class="bank-feeds-plaid-item-list">
+    <Item e:for={item of items} size="sm" class="bank-feeds-plaid-item-list-row">
+      <ItemContent>
+        <ItemTitle>
+          <span>{item.institution ?? ""}</span>
+          <Badge e:if={item.status === PlaidItemStatus.Ok} variant="success">Syncing</Badge>
+          <Badge e:else variant="danger">Stopped</Badge>
+        </ItemTitle>
+        <ItemDescription e:if={item.status !== PlaidItemStatus.Ok && item.error}>{item.error ?? ""}</ItemDescription>
+      </ItemContent>
+      <ItemActions class="bank-feeds-plaid-item-list-actions">
+        <span class="bank-feeds-plaid-item-list-synced">{syncedWords(item)}</span>
+        <Button size="sm" onclick={() => onSync(item.id)}>Sync now</Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          data-bank-feeds-plaid-unlink={item.id}
+          onclick={() => askUnlink(asking, item)}
+        >
+          Unlink
+        </Button>
+      </ItemActions>
+    </Item>
+  </ItemGroup>
+
+  <AlertDialog
+    open={asking.open}
+    title={askTitle(asking)}
+    description="The bank stops syncing. Its accounts and the transactions already imported are kept."
+    finalFocus={() => focusAfter(asking)}
+  >
+    <AlertDialogFooter>
+      <AlertDialogCancel disabled={asking.busy}>Cancel</AlertDialogCancel>
+      <AlertDialogAction
+        variant="danger"
+        loading={asking.busy}
+        onclick={(e: MouseEvent) => unlink(items, asking, onUnlink, e)}
+      >
+        Unlink bank
+      </AlertDialogAction>
+    </AlertDialogFooter>
+  </AlertDialog>
 </ItemList>

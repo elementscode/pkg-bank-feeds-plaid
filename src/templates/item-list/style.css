@@ -1,0 +1,32 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* A linked bank is one row of the list, with a soft rule between it and
+     the bank over it. Inside a table frame it is set in from the frame's
+     edges as a table's cells are. */
+  .bank-feeds-plaid-item-list .bank-feeds-plaid-item-list-row.item {
+    --item-pad: var(--space-3) var(--table-frame-spacing, var(--space-3));
+
+    border-radius: 0;
+  }
+
+  .bank-feeds-plaid-item-list-row + .bank-feeds-plaid-item-list-row {
+    border-block-start-color: var(--rule-soft, var(--rule));
+  }
+
+  /* On a narrow screen the day of the last sync and the buttons wrap
+     under one another at the row's end. */
+  .bank-feeds-plaid-item-list .bank-feeds-plaid-item-list-actions {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* The day of the last sync, written quietly before the row's buttons. */
+  .bank-feeds-plaid-item-list-synced {
+    color: var(--ink-soft);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
