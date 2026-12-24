@@ -1,6 +1,7 @@
 {
   name: "@elements/bank-feeds-plaid",
   description: "Plaid for @elements/bank-feeds: a page to connect a bank through Plaid Link, a sync of each connected bank's transactions, and the Plaid webhook.",
+  keywords: ["automatic import", "open banking", "financial institution", "checking", "savings"],
   version: "0.1.0",
   package: {
     peerDependencies: {
