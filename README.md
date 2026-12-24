@@ -63,18 +63,20 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/bank/link/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { LinkData } from "@elements/bank-feeds-plaid/pages/link";
 import { Link } from "@elements/bank-feeds-plaid/pages/link/template";
 
 <html lang="en" (data: LinkData)>
-  <head>
-    <title>{data.title}</title>
-  </head>
+  <head><title>{data.title}</title></head>
   <body>
     <Link {data} />
   </body>
 </html>
+```
+
+```css app/pages/bank/link/style.css
+@import "#app/shared/styles/page.css";
 ```
 
 `<Link>` takes no `links`. With this one route a linked bank syncs once when
