@@ -170,7 +170,7 @@ The package awaits every hook.
 
 | Hook | Type | Called |
 |---|---|---|
-| `authorize` | `(action: BankFeedsPlaidAction) => boolean \| Promise<boolean>` | By every page's `load` and every `@rpc` function. Only `true` allows the action. With no hook each throws `ForbiddenError`. With nobody signed in each throws `ForbiddenError` and the hook is not called. The webhook route does not call it. |
+| `authorize` | `(action: BankFeedsPlaidAction) => boolean \| Promise<boolean>` | By every page's `load` and every `@rpc` function. Only `true` allows the action. With no hook each throws `ForbiddenError`. With nobody signed in each throws `AuthError` (401) and the hook is not called. The webhook route does not call it. |
 | `currentUserId` | `() => string \| Promise<string>` | When a link token is made. The id is sent to Plaid as `client_user_id`. With no hook, `"owner"` is sent. |
 | `linkUrls` | `() => PlaidLinkUrls \| Promise<PlaidLinkUrls>` | When the "Link a bank" button asks for a link token. `PlaidLinkUrls` is `{ webhookUrl?: string; returnUrl?: string }`. An address that is left out is not sent. |
 
