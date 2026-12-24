@@ -219,7 +219,7 @@ the linked bank.
 
 | `BankFeedsPlaidAction` | Asked by |
 |---|---|
-| `Read` | The `load` of the `link` and `return` pages |
+| `Read` | The `load` of the `link` and `return` pages, and `finishLink`, `syncItemNow` and `unlinkItem` with their own action, because each returns the link page's data |
 | `Link` | `newLinkToken`, `finishLink`, `unlinkItem` |
 | `Sync` | `syncItemNow` |
 

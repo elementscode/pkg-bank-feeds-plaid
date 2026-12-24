@@ -977,6 +977,24 @@ test("bank feeds plaid", () => {
     equal(newLinkToken(), "link-sandbox-test");
   });
 
+  test("a hook that refuses Read refuses finishLink, syncItemNow and unlinkItem, which return the page's data, and Plaid is not called", () => {
+    session.login(SIGNED_IN);
+
+    const calls = plaid([page({}), page({})]);
+    const id = linkItem("public-sandbox-test");
+    const before = calls.length;
+
+    refuse(BankFeedsPlaidAction.Read);
+
+    /* Each used to return the linked banks to a person who may sync or link and may not read. */
+    refused(() => finishLink("public-sandbox-test"));
+    refused(() => syncItemNow(id));
+    refused(() => unlinkItem(id));
+
+    equal(calls.length, before);
+    equal(listItems().map((item) => item.id), [id]);
+  });
+
   test("finishLink stores the bank's name Plaid answers, never a second value the browser sends", async () => {
     session.login(SIGNED_IN);
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
