@@ -241,6 +241,11 @@ test("bank feeds plaid", () => {
 
     /* A word Plaid does not document is refused, not stored as a guess. */
     throws(() => plaidAccountKind("depository", "treasure chest"));
+
+    /* A subtype named like a member of every object is not a subtype the table holds. */
+    throws(() => plaidAccountKind("depository", "constructor"));
+    throws(() => plaidAccountKind("depository", "__proto__"));
+    throws(() => plaidAccountKind("depository", "toString"));
     throws(() => plaidAccountKind("credit", "store card"));
     throws(() => plaidAccountKind("crypto", "wallet"));
   });

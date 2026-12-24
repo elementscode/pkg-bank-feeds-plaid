@@ -179,9 +179,11 @@ export function plaidAccountKind(type: string, subtype: string | null = null): B
   }
 
   if (type === "depository") {
+    /* The subtype is a word Plaid sent, so only a name the table itself holds is looked up. */
+    const known = subtype === null || Object.hasOwn(DEPOSITORY_KINDS, subtype);
     const kind = subtype === null ? BankAccountKind.Checking : DEPOSITORY_KINDS[subtype];
 
-    if (!kind) {
+    if (!known || !kind) {
       throw new Error(`@elements/bank-feeds-plaid: Plaid's depository subtype "${subtype}" has no account kind.`);
     }
 
