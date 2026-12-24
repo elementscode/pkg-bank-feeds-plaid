@@ -1,7 +1,7 @@
 import { Request, Response } from "@elements/app";
 import { createHash, createPublicKey, timingSafeEqual, verify } from "#crypto";
 import { SyncItemJob } from "./jobs/sync-item";
-import { PlaidWebhookKey, webhookVerificationKeyGet } from "./plaid";
+import { PlaidError, PlaidWebhookKey, webhookVerificationKeyGet } from "./plaid";
 import { findItemId } from "./services";
 
 /* A webhook older than this many seconds is refused, as Plaid's documentation says. */
@@ -34,7 +34,41 @@ function decodePart<T>(part: string): T {
   }
 }
 
-/* The key with the id: the fetched one while it is less than an hour old, or else fetched from Plaid again. */
+/**
+ * How many key ids Plaid answered it does not have are remembered: 100. The
+ * oldest is forgotten when a new one is added, so the list never grows past
+ * this number.
+ */
+export const MAX_UNKNOWN_KEY_IDS = 100;
+
+/* The longest key id that is looked up or remembered. Plaid's key ids are UUIDs, 36 characters. */
+const MAX_KEY_ID_LENGTH = 128;
+
+/*
+ * The key ids Plaid answered it does not have, since this process started,
+ * in the order they were asked. A webhook that names one of them is refused
+ * without a request to Plaid, so a caller who repeats an invented key id
+ * makes the app call Plaid once.
+ */
+const unknownKeyIds = new Set<string>();
+
+function rememberUnknown(keyId: string): void {
+  unknownKeyIds.add(keyId);
+
+  if (unknownKeyIds.size > MAX_UNKNOWN_KEY_IDS) {
+    /* A Set keeps the order its values were added in, so the first is the oldest. */
+    for (const oldest of unknownKeyIds) {
+      unknownKeyIds.delete(oldest);
+      break;
+    }
+  }
+}
+
+/*
+ * The key with the id: the fetched one while it is less than an hour old,
+ * or else fetched from Plaid again. Throws a WebhookError for a key id
+ * Plaid does not have: Plaid answers such a request with status 400.
+ */
 function keyFor(keyId: string, now: Date): PlaidWebhookKey {
   const cached = keys.get(keyId);
 
@@ -42,7 +76,25 @@ function keyFor(keyId: string, now: Date): PlaidWebhookKey {
     return cached.key;
   }
 
-  const key = webhookVerificationKeyGet(keyId);
+  if (keyId.length > MAX_KEY_ID_LENGTH || unknownKeyIds.has(keyId)) {
+    throw new WebhookError("The webhook names a key Plaid does not have.");
+  }
+
+  let key: PlaidWebhookKey;
+
+  try {
+    key = webhookVerificationKeyGet(keyId);
+  }
+  catch (err) {
+    /* Any other failure, such as Plaid being unreachable, says nothing about the key id and is thrown on. */
+    if (!(err instanceof PlaidError) || err.status !== 400) {
+      throw err;
+    }
+
+    rememberUnknown(keyId);
+
+    throw new WebhookError("The webhook names a key Plaid does not have.");
+  }
 
   keys.set(keyId, { key, fetchedAt: now.getTime() });
 
@@ -67,9 +119,9 @@ export function verifyWebhook(body: Uint8Array, header: string | undefined, now:
     throw new WebhookError("The Plaid-Verification header is missing.");
   }
 
-  const head = decodePart<{ alg?: string; kid?: string }>(parts[0]);
+  const head = decodePart<{ alg?: string; kid?: string } | null>(parts[0]);
 
-  if (head.alg !== "ES256" || !head.kid) {
+  if (!head || head.alg !== "ES256" || typeof head.kid !== "string" || head.kid === "") {
     throw new WebhookError("The webhook is not signed with ES256.");
   }
 

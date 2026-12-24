@@ -209,8 +209,11 @@ read with `env()` as a string, so an app with that key passes
 The router has one route, `POST /webhook`, relative to the path the app
 mounts it at. `linkUrls` sends Plaid the address with each link token. The
 route answers 401 to a request whose `Plaid-Verification` header does not
-verify. A verified `SYNC_UPDATES_AVAILABLE` webhook schedules a
-`SyncItemJob` for the linked bank.
+verify. The header names the key that signed it, and the route asks Plaid
+for a key it has not seen. It remembers the last 100 key ids Plaid answered
+it does not have, and answers 401 to each of them with no request to Plaid.
+A verified `SYNC_UPDATES_AVAILABLE` webhook schedules a `SyncItemJob` for
+the linked bank.
 
 ## Permissions
 
