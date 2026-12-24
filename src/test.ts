@@ -8,7 +8,7 @@ import {
   upsertAccount,
 } from "@elements/bank-feeds";
 import { createHash, generateKeyPairSync, sign } from "#crypto";
-import { configure } from "./configure";
+import { configure, plaidOptions } from "./configure";
 import { SyncItemJob } from "./jobs/sync-item";
 import { BankFeedsPlaidAction, PlaidItemStatus } from "./models";
 import loadLink from "./pages/link";
@@ -245,6 +245,12 @@ test("bank feeds plaid", () => {
     equal(plaidAmountCents(-500), 50000);
     equal(plaidAmountCents(0.1 + 0.2), -30);
     equal(plaidAmountCents(0), 0);
+  });
+
+  test("the options with no environment are the sandbox's", () => {
+    configure({ clientId: "client", secret: "secret" }, {});
+
+    equal(plaidOptions().environment, "sandbox");
   });
 
   test("the link token asks for transactions, the days of history, and the two addresses it is given", () => {

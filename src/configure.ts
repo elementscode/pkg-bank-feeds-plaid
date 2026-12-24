@@ -11,8 +11,8 @@ export interface BankFeedsPlaidOptions {
   /** The Plaid secret for the environment. It is never logged. */
   secret: string;
 
-  /** Which Plaid the keys belong to. `configure` throws on any other value. */
-  environment: PlaidEnvironment;
+  /** Which Plaid the keys belong to: "sandbox" when left out. `configure` throws on any other value. */
+  environment?: PlaidEnvironment;
 
   /** Days of history asked for when a bank is linked. It cannot be raised later without linking again. */
   daysRequested?: number;
