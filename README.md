@@ -134,9 +134,8 @@ The app adds `linkUrls: plaidLinkUrls` to the `configure` call, and lists
 the return address in the Plaid dashboard. On a local machine the function
 returns neither address, because Plaid cannot post to the machine.
 
-The saas scaffold shows this package in a full app:
-`apps/saas/setup/packages.ts` and
-`apps/saas/app/pages/bank/link/template.ehtml`.
+`elements scaffold show saas` describes the saas scaffold, which uses this
+package in `setup/packages.ts` and `app/pages/bank/link/template.ehtml`.
 
 ## Exports
 
