@@ -28,10 +28,8 @@ bankFeedsPlaid: {
 
 The app builds and the link page opens with both values empty. The "Link a
 bank" button needs the client id and the sandbox secret from the Plaid
-dashboard, as `PLAID_CLIENT_ID` and `PLAID_SECRET`. On your own machine, set
-them in the shell that runs `elements start`. For a deploy, set
-`PLAID_CLIENT_ID` and `PLAID_SECRET` in `config/env/production.env`.
-Configuration has the other keys.
+dashboard, in `config/env/development.env`. Configuration has the other
+keys.
 
 ### Setup
 
