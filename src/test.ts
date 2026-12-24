@@ -1,4 +1,4 @@
-import { Request, Response, test, equal, throws, db } from "@elements/app";
+import { Request, Response, test, equal, throws, db, session } from "@elements/app";
 import {
   BankAccountKind,
   listAccounts,
@@ -27,6 +27,9 @@ import {
   syncItem,
 } from "./services";
 import { handleWebhook, verifyWebhook } from "./webhook";
+
+/* The id of the user each test signs in as: the package refuses every page and rpc function for nobody. */
+const SIGNED_IN = "00000000-0000-4000-8000-0000000000aa";
 
 /* Recorded response shapes from Plaid's Sandbox, with invented values. */
 const EXCHANGE = { access_token: "access-sandbox-test", item_id: "item-test-1", request_id: "r1" };
@@ -209,6 +212,8 @@ function fedAccounts(itemId: string): string[] {
 
 test("bank feeds plaid", () => {
   test("every account type and subtype Plaid documents has a bank-feeds kind, or is left out", () => {
+    session.login(SIGNED_IN);
+
     const depository: [string, BankAccountKind][] = [
       ["checking", BankAccountKind.Checking],
       ["savings", BankAccountKind.Savings],
@@ -241,6 +246,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a Plaid amount is turned around: positive at Plaid is money leaving the account", () => {
+    session.login(SIGNED_IN);
+
     equal(plaidAmountCents(12.34), -1234);
     equal(plaidAmountCents(-500), 50000);
     equal(plaidAmountCents(0.1 + 0.2), -30);
@@ -248,12 +255,16 @@ test("bank feeds plaid", () => {
   });
 
   test("the options with no environment are the sandbox's", () => {
+    session.login(SIGNED_IN);
+
     configure({ clientId: "client", secret: "secret" }, {});
 
     equal(plaidOptions().environment, "sandbox");
   });
 
   test("the link token asks for transactions, the days of history, and the two addresses it is given", () => {
+    session.login(SIGNED_IN);
+
     configure({
       clientId: "client",
       secret: "secret",
@@ -291,6 +302,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the link button's token carries the addresses of the app's linkUrls hook, and none without the hook", () => {
+    session.login(SIGNED_IN);
+
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, {
       authorize: () => true,
       linkUrls: async () => {
@@ -315,6 +328,8 @@ test("bank feeds plaid", () => {
   });
 
   test("linking stores the bank, its accounts in bank-feeds and the first sync", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([
       page({ added: [transaction("t1", 12.34), transaction("t2", -500)], next_cursor: "c1" }),
     ]);
@@ -338,6 +353,8 @@ test("bank feeds plaid", () => {
   });
 
   test("an item's accounts are recorded, and its bank's name is read from them", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({ next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test", "Test Bank");
@@ -358,6 +375,8 @@ test("bank feeds plaid", () => {
   });
 
   test("an item has no cursor before its first sync, and no stored status", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
 
     const id = linkItem("public-sandbox-test");
@@ -369,6 +388,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the database refuses an item with an empty text, a second item with Plaid's id, and an account fed by two items", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
 
     const id = linkItem("public-sandbox-test");
@@ -437,6 +458,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the Plaid object is stored as raw", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({ added: [transaction("t1", 12.34, { merchant_name: "Corner Shop" })], next_cursor: "c1" })]);
     linkItem("public-sandbox-test");
 
@@ -449,6 +472,8 @@ test("bank feeds plaid", () => {
   });
 
   test("every page is read while has_more, and the cursor is the last page's", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([
       page({}),
       page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
@@ -467,6 +492,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the cursor is saved only after the whole page set is recorded", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([
       page({ added: [transaction("t0", 9)], next_cursor: "c0" }),
       page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
@@ -502,6 +529,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a change during paging reads the pages again from the stored cursor", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([
       page({ added: [transaction("t0", 9)], next_cursor: "c0" }),
       page({ added: [transaction("t1", 1)], next_cursor: "c1", has_more: true }),
@@ -521,6 +550,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a posted transaction replaces the pending one it names", () => {
+    session.login(SIGNED_IN);
+
     plaid([
       page({ added: [transaction("p1", 20, { pending: true })], next_cursor: "c1" }),
       page({
@@ -545,6 +576,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a posted transaction replaces its pending one when Plaid does not list the removal", () => {
+    session.login(SIGNED_IN);
+
     plaid([
       page({ added: [transaction("p1", 20, { pending: true })], next_cursor: "c1" }),
       page({ added: [transaction("t1", 20, { pending_transaction_id: "p1" })], next_cursor: "c2" }),
@@ -558,6 +591,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a modified transaction changes the stored row, and a removed one is deleted", () => {
+    session.login(SIGNED_IN);
+
     plaid([
       page({ added: [transaction("t1", 10), transaction("t2", 20)], next_cursor: "c1" }),
       page({ modified: [transaction("t1", 11)], removed: [{ transaction_id: "t2" }], next_cursor: "c2" }),
@@ -572,6 +607,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a sync run twice adds nothing", () => {
+    session.login(SIGNED_IN);
+
     const first = page({ added: [transaction("t1", 10), transaction("t2", 20)], next_cursor: "c1" });
 
     plaid([first, { ...first }, page({ next_cursor: "c1" })]);
@@ -587,6 +624,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a Plaid transaction that matches an imported CSV row is held as a possible duplicate", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({}), page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test");
@@ -606,6 +645,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a loan account at the same login is not stored, and neither are its transactions", () => {
+    session.login(SIGNED_IN);
+
     plaid([
       page({
         added: [transaction("t1", 10), transaction("t2", 900, { account_id: "acc-loan" })],
@@ -620,6 +661,8 @@ test("bank feeds plaid", () => {
   });
 
   test("unlinking removes the item at Plaid and keeps the stored transactions", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
     const id = linkItem("public-sandbox-test");
 
@@ -633,6 +676,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the sync job syncs its item", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({}), page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test");
@@ -644,6 +689,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a webhook is accepted only with Plaid's signature over its body", () => {
+    session.login(SIGNED_IN);
+
     const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const jwk = pair.publicKey.export({ format: "jwk" });
     const now = new Date("2026-12-22T12:00:00Z");
@@ -706,6 +753,8 @@ test("bank feeds plaid", () => {
   });
 
   test("with no Plaid secret, or one of only spaces, no webhook is accepted and nothing is sent to Plaid", () => {
+    session.login(SIGNED_IN);
+
     const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
     const now = new Date("2026-12-22T12:00:00Z");
     const body = Buffer.from('{"webhook_type":"TRANSACTIONS","webhook_code":"SYNC_UPDATES_AVAILABLE"}');
@@ -751,6 +800,8 @@ test("bank feeds plaid", () => {
   });
 
   test("unlinking a bank Plaid no longer has deletes the stored item", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test");
@@ -766,6 +817,8 @@ test("bank feeds plaid", () => {
   });
 
   test("unlinking keeps the stored item when Plaid fails for another reason", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test");
@@ -779,6 +832,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a sync whose pages another sync stored while it was reading them stores nothing", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({ added: [transaction("t1", 10)], next_cursor: "c1" })]);
 
     const id = linkItem("public-sandbox-test");
@@ -805,6 +860,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a failed read of the bank's accounts during a sync is recorded on the item", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
 
     const id = linkItem("public-sandbox-test");
@@ -832,6 +889,8 @@ test("bank feeds plaid", () => {
   });
 
   test("SYNC_UPDATES_AVAILABLE for a linked bank schedules its sync job", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
     linkItem("public-sandbox-test");
 
@@ -847,6 +906,8 @@ test("bank feeds plaid", () => {
   });
 
   test("the pages refuse without authorize, and the link page lists the linked banks", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
     linkItem("public-sandbox-test", "Test Bank");
 
@@ -875,6 +936,8 @@ test("bank feeds plaid", () => {
   });
 
   test("neither page renders a link: the return page's one link is where its handler goes", () => {
+    session.login(SIGNED_IN);
+
     plaid([page({})]);
     linkItem("public-sandbox-test", "Test Bank");
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
@@ -890,6 +953,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a hook that takes no argument is accepted and allows every action", () => {
+    session.login(SIGNED_IN);
+
     plaid([]);
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
 
@@ -898,6 +963,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a hook that refuses Read refuses the link page and the return page and no other action", () => {
+    session.login(SIGNED_IN);
+
     plaid([]);
     refuse(BankFeedsPlaidAction.Read);
 
@@ -911,6 +978,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a hook that refuses Link refuses the link token, finishing a link and unlinking and no other action", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([page({}), page({})]);
     const id = linkItem("public-sandbox-test", "Test Bank");
     const before = calls.length;
@@ -928,6 +997,8 @@ test("bank feeds plaid", () => {
   });
 
   test("a hook that refuses Sync refuses a sync started by a person and no other action", () => {
+    session.login(SIGNED_IN);
+
     const calls = plaid([page({})]);
     const id = linkItem("public-sandbox-test", "Test Bank");
     const before = calls.length;
