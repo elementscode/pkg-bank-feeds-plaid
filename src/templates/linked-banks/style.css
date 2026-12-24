@@ -1,0 +1,15 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* Why a link, a sync or an unlink failed, on a line over the list. The
+     line keeps its height while it is empty, so a message of one line
+     moves no bank and no button. */
+  .bank-feeds-plaid-link-error {
+    min-block-size: 1lh;
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+    line-height: var(--leading-snug);
+    overflow-wrap: anywhere;
+  }
+}

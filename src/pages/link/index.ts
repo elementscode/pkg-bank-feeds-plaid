@@ -21,7 +21,7 @@ export interface LinkData {
  */
 export function linkData(returning: boolean = false): LinkData {
   return {
-    title: returning ? "Finishing the link" : "Linked banks",
+    title: returning ? "Finishing the Link" : "Linked Banks",
     items: listItems(),
     returning,
   };
