@@ -3,6 +3,9 @@
   description: "Plaid for @elements/bank-feeds. A person connects a bank account through Plaid Link, and the package syncs that account's transactions.",
   keywords: ["automatic import", "open banking", "financial institution", "checking", "savings"],
   version: "0.1.0",
+  engines: {
+    elements: ">=0.39.0-0",
+  },
   package: {
     peerDependencies: {
       "@elements/app": ">=0.35.0",
