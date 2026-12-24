@@ -459,10 +459,10 @@ export function syncItem(id: string): SyncResult {
  *
  * @server
  */
-export function linkItem(publicToken: string, institutionName: string = ""): string {
+export function linkItem(publicToken: string): string {
   const exchanged = publicTokenExchange(publicToken);
   const accounts = accountsGet(exchanged.access_token);
-  const institution = institutionName || accounts.item?.institution_name || accounts.item?.institution_id || null;
+  const institution = accounts.item?.institution_name || accounts.item?.institution_id || null;
 
   const id = db.tx(() => {
     const row = db.query<{ id: string }>`

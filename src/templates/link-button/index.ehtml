@@ -59,7 +59,7 @@ function onSuccess(
   handlers: LinkHandlers,
 ) {
   try {
-    const data = finishLink(publicToken, metadata?.institution?.name ?? "");
+    const data = finishLink(publicToken);
 
     localStorage.removeItem(TOKEN_KEY);
     handlers.onLinked(data);

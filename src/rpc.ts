@@ -18,13 +18,16 @@ export function newLinkToken(): string {
 
 /**
  * Finishes a link with the public token Plaid Link returned, and returns
- * the link page's data with the new bank.
+ * the link page's data with the new bank. The public token is all it takes
+ * from the browser. The bank's name is the one Plaid answers for the token:
+ * a vendor account takes over a stored account of the same bank, so the
+ * name of the bank is never a word the browser sent.
  *
  * @rpc
  */
-export function finishLink(publicToken: string, institutionName: string): LinkData {
+export function finishLink(publicToken: string): LinkData {
   authorize(BankFeedsPlaidAction.Link);
-  linkItem(publicToken, institutionName);
+  linkItem(publicToken);
 
   return linkData();
 }

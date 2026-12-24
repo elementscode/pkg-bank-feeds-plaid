@@ -65,7 +65,7 @@ test("an async authorize hook", () => {
     equal(await thrown(() => loadLink(REQ, RES)), REFUSED);
     equal(await thrown(() => loadReturn(REQ, RES)), REFUSED);
     equal(await thrown(() => newLinkToken()), REFUSED);
-    equal(await thrown(() => finishLink("public-sandbox-test", "Test Bank")), REFUSED);
+    equal(await thrown(() => finishLink("public-sandbox-test")), REFUSED);
     equal(await thrown(() => syncItemNow(NO_ID)), REFUSED);
     equal(await thrown(() => unlinkItem(NO_ID)), REFUSED);
 

@@ -66,7 +66,7 @@ test("nobody signed in", () => {
     /* One row for each function src/rpc.ts exports. The names are compared with the module's below. */
     const calls: Record<string, () => unknown> = {
       newLinkToken: () => rpc.newLinkToken(),
-      finishLink: () => rpc.finishLink("public-sandbox-test", "Test Bank"),
+      finishLink: () => rpc.finishLink("public-sandbox-test"),
       syncItemNow: () => rpc.syncItemNow(id),
       unlinkItem: () => rpc.unlinkItem(id),
     };

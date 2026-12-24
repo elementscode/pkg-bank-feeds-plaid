@@ -334,7 +334,7 @@ test("bank feeds plaid", () => {
       page({ added: [transaction("t1", 12.34), transaction("t2", -500)], next_cursor: "c1" }),
     ]);
 
-    const id = linkItem("public-sandbox-test", "Test Bank");
+    const id = linkItem("public-sandbox-test");
     const accounts = listAccounts();
 
     equal(calls.map((call) => call.path), ["/item/public_token/exchange", "/accounts/get", "/transactions/sync"]);
@@ -357,7 +357,7 @@ test("bank feeds plaid", () => {
 
     plaid([page({ next_cursor: "c1" })]);
 
-    const id = linkItem("public-sandbox-test", "Test Bank");
+    const id = linkItem("public-sandbox-test");
 
     equal(fedAccounts(id), ["acc-card", "acc-checking"]);
 
@@ -909,7 +909,7 @@ test("bank feeds plaid", () => {
     session.login(SIGNED_IN);
 
     plaid([page({})]);
-    linkItem("public-sandbox-test", "Test Bank");
+    linkItem("public-sandbox-test");
 
     const request = { params: {} } as unknown as Request;
 
@@ -939,7 +939,7 @@ test("bank feeds plaid", () => {
     session.login(SIGNED_IN);
 
     plaid([page({})]);
-    linkItem("public-sandbox-test", "Test Bank");
+    linkItem("public-sandbox-test");
     configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
 
     const request = { params: {} } as unknown as Request;
@@ -977,17 +977,38 @@ test("bank feeds plaid", () => {
     equal(newLinkToken(), "link-sandbox-test");
   });
 
+  test("finishLink stores the bank's name Plaid answers, never a second value the browser sends", async () => {
+    session.login(SIGNED_IN);
+    configure({ clientId: "client", secret: "secret", environment: "sandbox" }, { authorize: () => true });
+
+    /* A CSV account of another bank with the mask and kind of the Plaid checking account. */
+    const other = upsertAccount({ name: "Other Checking", kind: BankAccountKind.Checking, institution: "Other Bank", mask: "0000" });
+
+    plaid([page({})]);
+
+    /* The browser sends the other bank's name after the token, as the function took it before. */
+    const sent = finishLink as unknown as (publicToken: string, institutionName: string) => unknown;
+
+    await sent("public-sandbox-test", "Other Bank");
+
+    const accounts = listAccounts();
+
+    /* Plaid's answer names Test Bank, so the link made its own accounts and took over none. */
+    equal(accounts.filter((account) => account.vendor === "plaid").map((account) => account.institution), ["Test Bank", "Test Bank"]);
+    equal(accounts.filter((account) => account.id === other.id).map((account) => [account.institution, account.vendor]), [["Other Bank", null]]);
+  });
+
   test("a hook that refuses Link refuses the link token, finishing a link and unlinking and no other action", () => {
     session.login(SIGNED_IN);
 
     const calls = plaid([page({}), page({})]);
-    const id = linkItem("public-sandbox-test", "Test Bank");
+    const id = linkItem("public-sandbox-test");
     const before = calls.length;
 
     refuse(BankFeedsPlaidAction.Link);
 
     refused(() => newLinkToken());
-    refused(() => finishLink("public-sandbox-test", "Test Bank"));
+    refused(() => finishLink("public-sandbox-test"));
     refused(() => unlinkItem(id));
     equal(calls.length, before);
     equal(listItems().length, 1);
@@ -1000,7 +1021,7 @@ test("bank feeds plaid", () => {
     session.login(SIGNED_IN);
 
     const calls = plaid([page({})]);
-    const id = linkItem("public-sandbox-test", "Test Bank");
+    const id = linkItem("public-sandbox-test");
     const before = calls.length;
 
     refuse(BankFeedsPlaidAction.Sync);

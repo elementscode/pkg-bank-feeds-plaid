@@ -149,7 +149,7 @@ Each function has the `@server` build tag and is imported from
 | Function | Result |
 |---|---|
 | `createLinkToken(urls: PlaidLinkUrls): string` | A Plaid link token for the `transactions` product with `daysRequested`, and with each address of `urls` that is given. |
-| `linkItem(publicToken, institutionName?): string` | Exchanges the public token, stores the Item, stores each deposit and card account with `bankFeeds.upsertAccount`, and runs the first sync. Returns the Item's row id. |
+| `linkItem(publicToken): string` | Exchanges the public token, stores the Item under the bank's name as Plaid gives it, stores each deposit and card account with `bankFeeds.upsertAccount`, and runs the first sync. Returns the Item's row id. |
 | `syncItem(id): SyncResult` | Reads every page of `/transactions/sync` since the stored cursor and writes the result through `@elements/bank-feeds`. Returns the counts `{ added, changed, unchanged, duplicates, removed, pages, restarts }`. An error from Plaid is stored in the Item's `error` and thrown. |
 | `removeItem(id): void` | Calls `/item/remove` and deletes the Item row. The accounts and transactions in `@elements/bank-feeds` are kept. Any error from Plaid except `ITEM_NOT_FOUND` is thrown and the row stays. |
 | `listItems(): PlaidItemSummary[]` | The linked banks, without access tokens: `id`, `vendorId`, `institution`, `status`, `lastSyncedAt`, `error`. |
