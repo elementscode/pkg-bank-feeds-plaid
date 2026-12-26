@@ -5,7 +5,13 @@ Links bank accounts through Plaid and syncs their transactions into
 hooks the app passed to `bankFeeds.configure`, such as `onTransaction`,
 report each Plaid transaction.
 
-Its page: https://elements.dev/packages/@elements/bank-feeds-plaid
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/bank-feeds-plaid
+```
+
+Or tell your agent to add `@elements/bank-feeds-plaid` to your app.
 
 ## Integration
 
